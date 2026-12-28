@@ -505,9 +505,11 @@ AZURE_OPENAI_API_KEY = os.environ.get("AZURE_OPENAI_API_KEY", "").strip()
 AZURE_OPENAI_DEPLOYMENT = os.environ.get("AZURE_OPENAI_DEPLOYMENT", "gpt-4.1-mini").strip()
 AZURE_OPENAI_API_VERSION = os.environ.get("AZURE_OPENAI_API_VERSION", "2024-10-21").strip()
 LLM_OCR_MAX_PDF_PAGES = int(os.environ.get("LLM_OCR_MAX_PDF_PAGES", "10"))
-# Output cap for the LLM transcription. A dense page is under 2500 tokens; a flat
-# 8000 let a runaway answer (the model repeating itself) hold a request for a
-# minute, and was too little for a 10-page PDF.
+# Output cap for the LLM transcription. Measured on dev (2026-12-28, Azure Monitor
+# GeneratedTokens): a 1200-character Armenian page took 369 tokens, a
+# 2800-character English+Georgian page 661-687, so 3000 a page is several times
+# a dense page. A flat 8000 let a runaway answer (the model repeating itself)
+# hold a request for a minute, and was too little for a 10-page PDF.
 LLM_OCR_MAX_TOKENS_PER_PAGE = 3000
 LLM_OCR_MAX_TOKENS = 16000
 SUPPORT_PAYMENT_MODE = os.environ.get("SUPPORT_PAYMENT_MODE", "admin_stub").strip().lower()  # instant | admin_stub
@@ -1024,9 +1026,11 @@ def build_language_segments(result, dominant):
 def _raw_language_segments(result, dominant):
     """Azure's language tags as ordered (locale2, text) runs, exactly as tagged, or
     None when the page has one tagged language or no second language of at least
-    MULTI_LANG_MIN_SHARE. Kept apart from _tidy_segments because _rescue_reason
-    must see the tags before any are folded away: a small span tagged Thai on a
-    page with no Thai letters is the evidence that Azure could not read it."""
+    MULTI_LANG_MIN_SHARE (so a lone small mis-tagged span on an otherwise
+    monolingual page is not looked at: one glitch is not worth an LLM call).
+    Kept apart from _tidy_segments because, once a page is multilingual,
+    _rescue_reason must see every tag before any is folded away: a span tagged
+    Thai without Thai letters is the evidence that Azure could not read it."""
     content = getattr(result, "content", None) or ""
     langs = getattr(result, "languages", None) or []
     n = len(content)
@@ -1078,17 +1082,32 @@ _RU_ONLY_LETTERS = frozenset("ыэъёЫЭЪЁ")
 _OTHER_CYRILLIC_LETTERS = frozenset("ўЎәӘғҒқҚңҢөӨұҰүҮһҺ")
 
 
+# How dense the telling letters must be. Running Ukrainian text has about 6% of
+# them and Russian about 2%; a street name or a quotation in the other language
+# brings one or two letters and far less than this.
+_UK_MIN_DENSITY = 0.015
+_RU_MIN_DENSITY = 0.007
+# Telling letters needed to overrule Azure on the language of a whole page.
+_CYRILLIC_FLIP_MIN_LETTERS = 5
+
+
+def _cyrillic_letters(text):
+    """(uk, ru): how many letters unique to each alphabet the text has."""
+    return (sum(ch in _UK_ONLY_LETTERS for ch in text),
+            sum(ch in _RU_ONLY_LETTERS for ch in text))
+
+
 def _cyrillic_evidence(text):
     """'uk' or 'ru' when the letters unique to one alphabet clearly settle which
-    language a Cyrillic text is in, else None (no such letters, a close count, or
-    another Cyrillic language)."""
+    language a Cyrillic text is in, else None: too few such letters (one or two
+    are a name, not a language), a close count, or another Cyrillic language."""
     if any(ch in _OTHER_CYRILLIC_LETTERS for ch in text):
         return None
-    uk = sum(ch in _UK_ONLY_LETTERS for ch in text)
-    ru = sum(ch in _RU_ONLY_LETTERS for ch in text)
-    if uk > 2 * ru:
+    letters = sum(ch.isalpha() for ch in text)
+    uk, ru = _cyrillic_letters(text)
+    if uk >= 2 and uk > 2 * ru and uk >= _UK_MIN_DENSITY * letters:
         return "uk"
-    if ru > 2 * uk:
+    if ru >= 2 and ru > 2 * uk and ru >= _RU_MIN_DENSITY * letters:
         return "ru"
     return None
 
@@ -1097,33 +1116,41 @@ def _settle_cyrillic_dominant(result, locale2, conf, coverage):
     """Azure's page language, corrected between Russian and Ukrainian by the letters.
 
     Azure tags language line by line and mixes the two up, sometimes for most of
-    a page. Every ru/uk span is re-read by its letters; the language with more
-    text after that is the page's language, and spans whose letters don't tell
-    go with it. Without this a Ukrainian page tagged 60% Russian would be read
-    by the Russian voice from start to end, or fall to the language menu.
+    a page. Every ru/uk span is re-read by its letters, and spans whose letters
+    don't tell go with the page. Azure's own choice stands unless the letters
+    are clearly against it: the other language must hold a real share of the
+    text, twice what backs Azure's choice, on several telling letters — a
+    Russian page with a Ukrainian address must stay Russian. Without the
+    correction a Ukrainian page tagged 60% Russian would be read by the Russian
+    voice from start to end, or fall to the language menu.
     Returns (locale2, conf, coverage) with coverage recomputed the same way."""
     if locale2 not in ("ru", "uk"):
         return locale2, conf, coverage
     content = getattr(result, "content", None) or ""
     chars = defaultdict(int)          # "?" = a ru/uk span whose letters don't tell
+    telling = defaultdict(int)        # telling letters behind each decided language
     for lang in getattr(result, "languages", None) or []:
         loc = ((getattr(lang, "locale", "") or "")[:2]).lower()
         for span in (getattr(lang, "spans", None) or []):
             off, length = max(0, span.offset or 0), span.length or 0
             if loc in ("ru", "uk"):
-                loc_now = _cyrillic_evidence(content[off:off + length]) or "?"
+                text = content[off:off + length]
+                loc_now = _cyrillic_evidence(text) or "?"
+                if loc_now != "?":
+                    uk, ru = _cyrillic_letters(text)
+                    telling[loc_now] += uk if loc_now == "uk" else ru
             else:
                 loc_now = loc
             chars[loc_now] += length
     total = sum(chars.values())
     if not total:
         return locale2, conf, coverage
-    if chars["uk"] > chars["ru"]:
-        settled = "uk"
-    elif chars["ru"] > chars["uk"]:
-        settled = "ru"
-    else:
-        settled = locale2
+    other = "uk" if locale2 == "ru" else "ru"
+    pair = chars["ru"] + chars["uk"] + chars["?"]
+    settled = locale2
+    if (chars[other] >= 0.2 * pair and chars[other] > 2 * chars[locale2]
+            and telling[other] >= _CYRILLIC_FLIP_MIN_LETTERS):
+        settled = other
     return settled, conf, (chars[settled] + chars["?"]) / total
 
 
@@ -1958,15 +1985,48 @@ def _llm_text_accepted(reason, llm_text, azure_text):
                for lang, share in llm_shares.items())
 
 
+# Azure's tags on a page it could not read look like confetti: a "main" language
+# in a foreign alphabet plus several small unrelated ones. The Georgian test
+# page came back as Thai with 4 to 6 tagged languages (Welsh, Uzbek, Javanese…)
+# both as a PNG and as JPEGs of quality 70-90, a third of its letters Thai.
+PAGE_MISMATCH_MIN_TAGS = 4
+PAGE_SCRIPT_ABSENT_SHARE = 0.05
+
+
+def _page_script_mismatch(result, locale2, text):
+    """True when Azure named a distinct-alphabet language as the page language
+    and the text does not bear it out: the alphabet is all but absent, or it is
+    a minority of the letters and the tags are confetti. A page honestly half in
+    that alphabet and half in English (two tags) is left alone — sending it to
+    the LLM would trade a verbatim reading for a retelling."""
+    if locale2 not in _SCRIPT_RANGE_LANGS:
+        return False
+    shares, _ = _script_shares(text)
+    if locale2 in ("zh", "ja"):          # Han counts for either
+        share = shares.get("zh", 0.0) + shares.get("ja", 0.0)
+    else:
+        share = shares.get(locale2, 0.0)
+    if share >= 0.5:
+        return False
+    if share < PAGE_SCRIPT_ABSENT_SHARE:
+        return True
+    tags = {((getattr(lang, "locale", "") or "")[:2]).lower()
+            for lang in (getattr(result, "languages", None) or [])}
+    tags.discard("")
+    return len(tags) >= PAGE_MISMATCH_MIN_TAGS
+
+
 def _rescue_reason(file_path, file_type, result, normalized_text, locale2, segments,
                    ocr_pages, llm_available=None):
     """Why Azure Read's result can't be trusted and the LLM engine should re-read
     the page, or None when the result stands. Cheapest signals first:
 
     - no_text / no_voice: it found nothing, or not a language we have a voice for;
-    - page_script_mismatch / script_mismatch: it tagged the page, or a span of it,
-      as a distinct-alphabet language whose own script isn't actually there (a
-      Georgian page tagged Thai, or Thai+English+Indonesian);
+    - page_script_mismatch: it named a distinct-alphabet language as the page
+      language and the text does not bear it out (see _page_script_mismatch);
+    - script_mismatch: on a multilingual page it tagged a span as a
+      distinct-alphabet language whose own script isn't actually there (a
+      Georgian page tagged Thai+English+Indonesian);
     - hidden_script: a chunk of the text is in a distinct script it never tagged;
     - unread_ink: the worst case, visible only in the pixels. Azure can silently
       DROP text in a script it can't read when the page also has a readable
@@ -1985,7 +2045,7 @@ def _rescue_reason(file_path, file_type, result, normalized_text, locale2, segme
     # The page language itself first: Azure can call a whole Georgian page Thai
     # (seen on dev, 2026-12-28: the same page that came back split into several
     # languages as a PNG got one tag after Telegram's JPEG compression).
-    if not _segment_script_matches(locale2, normalized_text):
+    if _page_script_mismatch(result, locale2, normalized_text):
         return "page_script_mismatch"
     if segments and any(not _segment_script_matches(loc, text) for loc, text in segments):
         return "script_mismatch"

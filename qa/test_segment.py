@@ -115,7 +115,12 @@ def run():
     check("Ukrainian text is recognized by its letters",
           _app._cyrillic_evidence("Громадяни мають право на освіту, її гарантує держава.") == "uk")
     check("Russian text is recognized by its letters",
-          _app._cyrillic_evidence("Граждане имеют право на образование, это гарантировано.") == "ru")
+          _app._cyrillic_evidence(
+              "Граждане имеют право на образование, это было гарантировано, мы проверили.") == "ru")
+    # One or two telling letters are a name, not a language: a Russian line with
+    # a Ukrainian street name gives no evidence either way.
+    check("a Ukrainian name in a Russian line is not evidence",
+          _app._cyrillic_evidence("Адрес: м. Київ, вул. Хрещатик, 1. Договор на 12 месяцев.") is None)
 
     # 7. Once a page is multilingual, a third language with a few characters is
     #    still read by the main voice instead of getting its own speaker.

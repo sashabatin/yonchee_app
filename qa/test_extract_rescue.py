@@ -279,9 +279,10 @@ def run():
           result11.segments is not None and [loc for loc, _ in result11.segments] == ["uk", "ru"])
 
     # Azure half-read a Georgian column as garbage and tagged a small piece of it
-    # Thai. The piece is under the multilingual threshold of a page that also has
-    # two real languages, and must still be seen: the check runs on Azure's tags
-    # as given, before small spans are folded into another voice.
+    # Thai, on a page that is multilingual anyway (a second language over 15%).
+    # The small piece must still be seen: the check runs on Azure's tags as
+    # given, before small spans are folded into another voice. (On a page with a
+    # single real language a lone small mis-tagged span is deliberately ignored.)
     en_part, fr_part, junk = "E" * 60, "F" * 30, "T" * 8
     garbage = _Result(en_part + fr_part + junk, [
         _Lang("en-US", 0.95, [(0, 60)]),
@@ -296,7 +297,7 @@ def run():
          patch.object(app, "_azure_openai_configured", return_value=True):
         result12 = app.extract_text(fake_path, "image")
 
-    check("a small span with a wrong-script tag still triggers the rescue",
+    check("on a multilingual page a small span with a wrong-script tag triggers the rescue",
           result12.used_fallback is True and result12.rescue_reason == "script_mismatch")
 
     # The same failure with ONE tag: after Telegram's JPEG compression Azure
@@ -346,6 +347,67 @@ def run():
 
     check("a real Thai page stays on Azure Read",
           result14.locale2 == "th" and result14.used_fallback is False)
+
+    # What the Georgian page really looked like in Azure's result: a third of
+    # the letters ARE Thai (Azure wrote Thai garbage), the rest Latin garbage,
+    # and the tags are confetti - Thai plus small Welsh, Uzbek, Indonesian spans.
+    thai_junk = "สงจิจูดทางเด็กตังชงเองของจิล"
+    latin_junk = "bodydamb ambafonmmmda zarfombin nbgnbgfon ancamaom obffmeg"
+    confetti_text = (thai_junk + " " + latin_junk + " ") * 2
+    n = len(confetti_text)
+    confetti = _Result(confetti_text, [
+        _Lang("th-TH", 0.96, [(0, int(n * 0.58))]),
+        _Lang("cy-GB", 0.5, [(int(n * 0.58), int(n * 0.1))]),
+        _Lang("uz-UZ", 0.5, [(int(n * 0.68), int(n * 0.1))]),
+        _Lang("id-ID", 0.5, [(int(n * 0.78), int(n * 0.1))]),
+    ])
+    with patch.object(app.doc_client, "begin_analyze_document",
+                       return_value=_Poller(confetti)), \
+         patch.object(app, "run_llm_ocr",
+                       return_value=(rescued_text, [("ka", rescued_text)])), \
+         patch.object(app, "_unread_ink_fraction", return_value=0.0), \
+         patch.object(app, "OCR_FALLBACK", "llm"), \
+         patch.object(app, "_azure_openai_configured", return_value=True):
+        result15 = app.extract_text(fake_path, "image")
+
+    check("Thai garbage with confetti tags triggers the rescue",
+          result15.used_fallback is True and result15.rescue_reason == "page_script_mismatch")
+
+    # An honest page that is half Thai and half English must stay on Azure Read:
+    # two tags, no confetti. Its Thai part is full of numbers, so Thai letters
+    # are a minority of the letters although the Thai span is the longer one.
+    thai_part = "ภาษาไทย 2567 12345 67890 ราคา 1,250.00 บาท 0812345678 เลขที่ 44/12 "
+    english_part = "Total price including tax and delivery to your address"
+    half = _Result(thai_part + english_part, [
+        _Lang("th-TH", 0.97, [(0, len(thai_part))]),
+        _Lang("en-US", 0.97, [(len(thai_part), len(english_part))]),
+    ])
+    with patch.object(app.doc_client, "begin_analyze_document",
+                       return_value=_Poller(half)), \
+         patch.object(app, "run_llm_ocr", side_effect=AssertionError("should not be called")), \
+         patch.object(app, "_unread_ink_fraction", return_value=0.0), \
+         patch.object(app, "OCR_FALLBACK", "llm"), \
+         patch.object(app, "_azure_openai_configured", return_value=True):
+        result16 = app.extract_text(fake_path, "image")
+
+    check("an honest Thai+English page stays on Azure Read",
+          result16.used_fallback is False and result16.rescue_reason is None
+          and result16.text.strip() != "")
+
+    # A Russian page with a Ukrainian address must stay Russian: one or two
+    # Ukrainian letters are a street name, not the language of the page. (The
+    # first three lines happen to have none of ы/э/ё/ъ.)
+    ru_contract = ("Договор на 12 месяцев. Оплата до 5 числа каждого месяца. "
+                   "Сумма залога 400 долларов. Адрес: м. Київ, вул. Січових Стрільців, 1")
+    ru_with_address = _Result(ru_contract, [_Lang("ru-RU", 0.95, [(0, len(ru_contract))])])
+    with patch.object(app.doc_client, "begin_analyze_document",
+                       return_value=_Poller(ru_with_address)), \
+         patch.object(app, "_unread_ink_fraction", return_value=0.0), \
+         patch.object(app, "OCR_FALLBACK", "llm"), \
+         patch.object(app, "_azure_openai_configured", return_value=True):
+        result17 = app.extract_text(fake_path, "image")
+
+    check("Russian page with a Ukrainian address stays Russian", result17.locale2 == "ru")
 
     os.remove(fake_path)
     print()
