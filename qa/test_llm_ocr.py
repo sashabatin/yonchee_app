@@ -54,10 +54,42 @@ def run():
     check("single lang -> no segments", dom == "ka" and segs is None)
 
     # two known languages -> dominant by text length + segments preserved
+    ka_long = "გაცილებით უფრო გრძელი ქართული ტექსტი აქ"
     dom, segs = _segments_from_raw(
-        [("en", "short"), ("ka", "გაცილებით უფრო გრძელი ქართული ტექსტი აქ")], "ka")
+        [("en", "A short English paragraph."), ("ka", ka_long)], "ka")
     check("two langs -> dominant ka", dom == "ka")
     check("two langs -> segments built", segs is not None and len(segs) == 2)
+
+    # a stray word in another language of the same alphabet is not worth a second voice
+    en_long = "The employee shall perform all assigned tasks diligently and in good faith."
+    dom, segs = _segments_from_raw([("de", "Hallo"), ("en", en_long)], "en")
+    check("stray same-alphabet word -> single voice", dom == "en" and segs is None)
+
+    # ...but a short span in an alphabet the page's voice can't read keeps its own
+    # voice: a little Georgian inside English, a Latin name inside Georgian
+    dom, segs = _segments_from_raw([("en", en_long), ("ka", "ხელშეკრ")], "en")
+    check("short Georgian span in an English page keeps the Georgian voice",
+          dom == "en" and segs is not None and [loc for loc, _ in segs] == ["en", "ka"])
+    dom, segs = _segments_from_raw([("en", "OK"), ("ka", ka_long)], "ka")
+    check("short Latin span in a Georgian page keeps the English voice",
+          dom == "ka" and segs is not None and len(segs) == 2)
+
+    # the model tags Cyrillic by guess: a Ukrainian part it called "ru" is read
+    # in Ukrainian, because the letters say so
+    uk_part = "Київ — це місто, де їжа і життя завжди цікаві."
+    dom, segs = _segments_from_raw([("ka", ka_long), ("ru", uk_part)], "ka")
+    check("uk text tagged ru -> uk voice",
+          segs is not None and [loc for loc, _ in segs] == ["ka", "uk"])
+
+    # ...and a whole Ukrainian page it called "ru" gets the Ukrainian voice
+    dom, segs = _segments_from_raw([("ru", uk_part)], "en")
+    check("uk page tagged ru -> dominant uk", dom == "uk" and segs is None)
+
+    # a page the model split into ru and uk line by line stays one voice when
+    # the letters all point one way
+    dom, segs = _segments_from_raw(
+        [("uk", uk_part), ("ru", "Зміст розділу: їжа, місто, життя."), ("uk", uk_part)], "uk")
+    check("uk page split ru/uk by guess -> single uk voice", dom == "uk" and segs is None)
 
     # voiceless locale dropped; if only that remains -> fallback + None
     dom, segs = _segments_from_raw([("xx", "unknown script")], "ka")

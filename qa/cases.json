@@ -164,6 +164,13 @@
       "expected_lang": "en",
       "pinned_lang": null,
       "notes": "REAL PHOTO: English prose (Animal Farm), finger at bottom edge."
+    },
+    {
+      "id": "en-ge1",
+      "file": "images/en-ge1.png",
+      "expected_lang": null,
+      "pinned_lang": null,
+      "notes": "English + Georgian in two columns (scan). Azure Read drops the Georgian column: the pixel scan must send the page to the LLM engine"
     }
   ]
 }

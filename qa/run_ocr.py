@@ -147,6 +147,7 @@ def run(cases, dry_run=False, save_text=False, pin_expected=False):
             "script_lang": ocr.script_lang,
             "ocr_pages": ocr.ocr_pages,
             "used_fallback": ocr.used_fallback,
+            "rescue_reason": ocr.rescue_reason,
             "text_len": len(ocr.text),
             "seg_langs": [s[0] for s in ocr.segments] if ocr.segments else None,
         })

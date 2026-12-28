@@ -8,7 +8,7 @@ import sys
 import platform
 import time
 import html
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from collections import defaultdict, deque
 from typing import NamedTuple, Optional
 from dotenv import load_dotenv
@@ -27,7 +27,8 @@ from azure.ai.documentintelligence import DocumentIntelligenceClient
 from azure.ai.documentintelligence.models import DocumentAnalysisFeature
 from azure.core.credentials import AzureKeyCredential
 from azure.cognitiveservices.speech import (
-    SpeechConfig, SpeechSynthesizer, AudioConfig, ResultReason, CancellationReason
+    SpeechConfig, SpeechSynthesizer, AudioConfig, ResultReason, CancellationReason,
+    SpeechSynthesisOutputFormat
 )
 # --- Env setup ---
 REQUIRED_VARS = [
@@ -504,6 +505,13 @@ AZURE_OPENAI_API_KEY = os.environ.get("AZURE_OPENAI_API_KEY", "").strip()
 AZURE_OPENAI_DEPLOYMENT = os.environ.get("AZURE_OPENAI_DEPLOYMENT", "gpt-4.1-mini").strip()
 AZURE_OPENAI_API_VERSION = os.environ.get("AZURE_OPENAI_API_VERSION", "2024-10-21").strip()
 LLM_OCR_MAX_PDF_PAGES = int(os.environ.get("LLM_OCR_MAX_PDF_PAGES", "10"))
+# Output cap for the LLM transcription. Measured on dev (2026-12-28, Azure Monitor
+# GeneratedTokens): a 1200-character Armenian page took 369 tokens, a
+# 2800-character English+Georgian page 661-687, so 3000 a page is several times
+# a dense page. A flat 8000 let a runaway answer (the model repeating itself)
+# hold a request for a minute, and was too little for a 10-page PDF.
+LLM_OCR_MAX_TOKENS_PER_PAGE = 3000
+LLM_OCR_MAX_TOKENS = 16000
 SUPPORT_PAYMENT_MODE = os.environ.get("SUPPORT_PAYMENT_MODE", "admin_stub").strip().lower()  # instant | admin_stub
 
 
@@ -554,11 +562,19 @@ async def _dedupe_update(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 def log_usage(user_id: int, status: str, reason: str = None, language: str = None,
               ocr_pages: int = None, tts_chars: int = None, file_type: str = None,
               file_size_kb: int = None, duration_ms: int = None,
-              cost_credits: int = None) -> None:
+              cost_credits: int = None, ocr_engine: str = None,
+              rescue_reason: str = None, voices: int = None, queue_ms: int = None,
+              media_group: bool = None) -> None:
     """Emit a structured usage record to App Insights (lands in the traces table).
 
     Every record carries `status` (success|failure); failures also carry `reason`.
     Optional fields are omitted when None so the dashboard only sees real values.
+
+    ocr_engine (read|llm) and rescue_reason say which engine produced the text and
+    why the LLM was asked: without them a trigger that sent most pages to the LLM
+    went unnoticed for six months. voices is how many TTS voices read the page,
+    queue_ms how long the message waited before we started (cold start, or an
+    earlier update still in work), and media_group marks a photo sent in an album.
     """
     dims = {
         "bot_env": BOT_ENV,
@@ -575,6 +591,11 @@ def log_usage(user_id: int, status: str, reason: str = None, language: str = Non
         "file_size_kb": file_size_kb,
         "duration_ms": duration_ms,
         "cost_credits": cost_credits,
+        "ocr_engine": ocr_engine,
+        "rescue_reason": rescue_reason,
+        "voices": voices,
+        "queue_ms": queue_ms,
+        "media_group": media_group,
     }
     dims.update({k: v for k, v in optional.items() if v is not None})
     logger.info("UsageMetrics", extra={"custom_dimensions": dims})
@@ -615,6 +636,11 @@ doc_client = DocumentIntelligenceClient(
     credential=AzureKeyCredential(DOCUMENT_INTELLIGENCE_KEY)
 )
 speech_config = SpeechConfig(subscription=SPEECH_API_KEY, region=SPEECH_REGION)
+# Telegram voice messages are Ogg/Opus, and Azure can produce exactly that. Without
+# this line the SDK returned 16 kHz PCM (telephone band) that we then re-encoded
+# with ffmpeg: the neural voices lost their upper half and listeners heard it.
+speech_config.set_speech_synthesis_output_format(
+    SpeechSynthesisOutputFormat.Ogg48Khz16BitMonoOpus)
 
 
 # --- User preference store (Azure Table Storage, with in-memory fallback) ---
@@ -993,6 +1019,18 @@ def build_language_segments(result, dominant):
     untagged gaps inherit the surrounding language so a block isn't split by a
     separator. Every character of result.content is preserved.
     """
+    raw = _raw_language_segments(result, dominant)
+    return _tidy_segments(raw, dominant) if raw else None
+
+
+def _raw_language_segments(result, dominant):
+    """Azure's language tags as ordered (locale2, text) runs, exactly as tagged, or
+    None when the page has one tagged language or no second language of at least
+    MULTI_LANG_MIN_SHARE (so a lone small mis-tagged span on an otherwise
+    monolingual page is not looked at: one glitch is not worth an LLM call).
+    Kept apart from _tidy_segments because, once a page is multilingual,
+    _rescue_reason must see every tag before any is folded away: a span tagged
+    Thai without Thai letters is the evidence that Azure could not read it."""
     content = getattr(result, "content", None) or ""
     langs = getattr(result, "languages", None) or []
     n = len(content)
@@ -1028,11 +1066,159 @@ def build_language_segments(result, dominant):
     start = 0
     for i in range(1, n + 1):
         if i == n or owner[i] != owner[start]:
-            seg = content[start:i]
-            if seg.strip():
-                segments.append((owner[start], seg))
+            segments.append((owner[start], content[start:i]))
             start = i
-    return segments if len(segments) > 1 else None
+    return segments
+
+
+# Letters that exist in only one of the two alphabets. Russian and Ukrainian share
+# the rest, so a language tag on a short Cyrillic span is a guess — Azure's
+# per-line tagger and the LLM both make it — and the wrong guess reads Ukrainian
+# text with the Russian voice (or the reverse), which sounds like broken speech.
+_UK_ONLY_LETTERS = frozenset("іїєґІЇЄҐ")
+_RU_ONLY_LETTERS = frozenset("ыэъёЫЭЪЁ")
+# Kazakh and Belarusian write і next to ы and э. With their own letters in the
+# text, the two sets above say nothing about Russian vs Ukrainian.
+_OTHER_CYRILLIC_LETTERS = frozenset("ўЎәӘғҒқҚңҢөӨұҰүҮһҺ")
+
+
+# How dense the telling letters must be. Running Ukrainian text has about 6% of
+# them and Russian about 2%; a street name or a quotation in the other language
+# brings one or two letters and far less than this.
+_UK_MIN_DENSITY = 0.015
+_RU_MIN_DENSITY = 0.007
+# Telling letters needed to overrule Azure on the language of a whole page.
+_CYRILLIC_FLIP_MIN_LETTERS = 5
+
+
+def _cyrillic_letters(text):
+    """(uk, ru): how many letters unique to each alphabet the text has."""
+    return (sum(ch in _UK_ONLY_LETTERS for ch in text),
+            sum(ch in _RU_ONLY_LETTERS for ch in text))
+
+
+def _cyrillic_evidence(text):
+    """'uk' or 'ru' when the letters unique to one alphabet clearly settle which
+    language a Cyrillic text is in, else None: too few such letters (one or two
+    are a name, not a language), a close count, or another Cyrillic language."""
+    if any(ch in _OTHER_CYRILLIC_LETTERS for ch in text):
+        return None
+    letters = sum(ch.isalpha() for ch in text)
+    uk, ru = _cyrillic_letters(text)
+    if uk >= 2 and uk > 2 * ru and uk >= _UK_MIN_DENSITY * letters:
+        return "uk"
+    if ru >= 2 and ru > 2 * uk and ru >= _RU_MIN_DENSITY * letters:
+        return "ru"
+    return None
+
+
+def _settle_cyrillic_dominant(result, locale2, conf, coverage):
+    """Azure's page language, corrected between Russian and Ukrainian by the letters.
+
+    Azure tags language line by line and mixes the two up, sometimes for most of
+    a page. Every ru/uk span is re-read by its letters, and spans whose letters
+    don't tell go with the page. Azure's own choice stands unless the letters
+    are clearly against it: the other language must hold a real share of the
+    text, twice what backs Azure's choice, on several telling letters — a
+    Russian page with a Ukrainian address must stay Russian. Without the
+    correction a Ukrainian page tagged 60% Russian would be read by the Russian
+    voice from start to end, or fall to the language menu.
+    Returns (locale2, conf, coverage) with coverage recomputed the same way."""
+    if locale2 not in ("ru", "uk"):
+        return locale2, conf, coverage
+    content = getattr(result, "content", None) or ""
+    chars = defaultdict(int)          # "?" = a ru/uk span whose letters don't tell
+    telling = defaultdict(int)        # telling letters behind each decided language
+    for lang in getattr(result, "languages", None) or []:
+        loc = ((getattr(lang, "locale", "") or "")[:2]).lower()
+        for span in (getattr(lang, "spans", None) or []):
+            off, length = max(0, span.offset or 0), span.length or 0
+            if loc in ("ru", "uk"):
+                text = content[off:off + length]
+                loc_now = _cyrillic_evidence(text) or "?"
+                if loc_now != "?":
+                    uk, ru = _cyrillic_letters(text)
+                    telling[loc_now] += uk if loc_now == "uk" else ru
+            else:
+                loc_now = loc
+            chars[loc_now] += length
+    total = sum(chars.values())
+    if not total:
+        return locale2, conf, coverage
+    other = "uk" if locale2 == "ru" else "ru"
+    pair = chars["ru"] + chars["uk"] + chars["?"]
+    settled = locale2
+    if (chars[other] >= 0.2 * pair and chars[other] > 2 * chars[locale2]
+            and telling[other] >= _CYRILLIC_FLIP_MIN_LETTERS):
+        settled = other
+    return settled, conf, (chars[settled] + chars["?"]) / total
+
+
+# Languages in VOICE_MAP written in Cyrillic. Everything that is neither here nor
+# in SCRIPT_RANGES (nor Arabic) is written in Latin.
+_CYRILLIC_LANGS = frozenset({"ru", "uk", "kk"})
+
+
+def _script_family(locale2):
+    """The alphabet a language is written in: a voice can read aloud a span in
+    another language of its own alphabet, but not text in a foreign one."""
+    if locale2 in _SCRIPT_RANGE_LANGS:
+        return locale2
+    if locale2 in _CYRILLIC_LANGS:
+        return "cyrillic"
+    if locale2 == "ar":
+        return "arabic"
+    return "latin"
+
+
+def _tidy_segments(segments, dominant, joiner=""):
+    """Decide which language switches on a page are worth a change of voice.
+
+    - A span tagged ru or uk follows its letters when they tell (see
+      _cyrillic_evidence); when they don't, it stays with the page's main
+      language instead of switching voices on a guess.
+    - A language that covers less than MULTI_LANG_MIN_SHARE of the page gets no
+      speaker of its own when another voice on the page reads the same alphabet:
+      a stray foreign word or a mis-tagged line goes to that voice. A short span
+      in an alphabet no other voice on the page can read (Georgian inside an
+      English page, a Latin name inside a Georgian one) keeps its own voice.
+    Returns ordered (locale2, text) with neighbours merged, or None when one
+    language is left — the caller then reads the page with a single voice.
+    No text is dropped."""
+    settled = []
+    for loc, text in segments:
+        if loc in ("ru", "uk"):
+            loc = _cyrillic_evidence(text) or (dominant if dominant in ("ru", "uk") else loc)
+        settled.append((loc, text))
+
+    totals = defaultdict(int)
+    for loc, text in settled:
+        totals[loc] += len(text.strip())
+    whole = sum(totals.values())
+    if not whole:
+        return None
+    if dominant not in totals:
+        dominant = max(totals, key=totals.get)
+    kept = {loc for loc in totals
+            if loc == dominant or totals[loc] >= MULTI_LANG_MIN_SHARE * whole}
+
+    def voice_for(loc):
+        if loc in kept:
+            return loc
+        same_alphabet = [k for k in kept if _script_family(k) == _script_family(loc)]
+        if not same_alphabet:
+            return loc
+        return dominant if dominant in same_alphabet else max(same_alphabet, key=totals.get)
+
+    merged = []
+    for loc, text in settled:
+        loc = voice_for(loc)
+        if merged and merged[-1][0] == loc:
+            merged[-1] = (loc, merged[-1][1] + joiner + text)
+        else:
+            merged.append((loc, text))
+    merged = [(loc, text) for loc, text in merged if text.strip()]
+    return merged if len({loc for loc, _ in merged}) > 1 else None
 
 
 # --- Fallback OCR for languages Azure Read can't extract (e.g. Georgian) ---
@@ -1075,12 +1261,40 @@ def _pdf_to_png_bytes(file_path, max_pages):
 # Azure prebuilt-read omits text in scripts it can't read (Georgian/Armenian)
 # with NO trace in the result when the page also has a readable language — a
 # bilingual Georgian+English contract comes back as clean, confident English.
-# The only signal is in the pixels: ink the OCR never covered with a word box.
-INK_DARK_THRESHOLD = 140        # grayscale value below which a pixel counts as ink
-UNREAD_INK_MIN_FRACTION = 0.30  # share of ink left unrecognized that means dropped text
+# The only signal is in the pixels: text the OCR never covered with a word box.
+#
+# What counts as "text" matters. The first version counted every dark pixel, so
+# on real phone photos a carpet under the page, a thumb, shadows and table rules
+# all read as "unread text": 7 of 10 real photos crossed the threshold and the
+# LLM engine replaced a correct Azure Read result on most prod requests (found
+# 2026-12-28, see qa/ink_bench.py). The scan now works on a grid of cells and
+# counts a cell as unread text only when it is on the same sheet of paper as the
+# recognized words and is built like lines of text.
+UNREAD_INK_MIN_FRACTION = 0.20  # share of the page's text cells left unread that means dropped text.
+                                # Calibrated 2026-12-28 with qa/ink_bench.py: pages Azure read in
+                                # full score 0.00-0.07 (10 real phone photos, 14 clean pages), a page
+                                # with a dropped Georgian column scores 0.24-0.46 (clean scan, rotated,
+                                # shadowed, shrunk, on a dark surface).
 _INK_SCAN_MAX_DIM = 1600        # downscale longest side before scanning (scale-invariant)
 _INK_MASK_DILATE = 7            # grow recognized boxes a few px to absorb anti-aliasing
 _INK_SCAN_DPI = 150             # PDF rasterization DPI for the scan
+_INK_CELL = 32                  # grid cell, px at scan scale: about one and a half text lines
+_INK_BG_RADIUS = 24             # neighbourhood for the local background, px at scan scale
+INK_LOCAL_CONTRAST = 0.80       # a pixel is ink when darker than this share of its
+                                # neighbourhood (a fixed darkness level counted whole shadows
+                                # as ink, and a fixed difference lost text lying in a shadow)
+_INK_MIN_DIFF = 12              # ...and by at least this much, so noise in the dark is not ink
+INK_PAPER_MIN_RATIO = 0.80      # a cell is paper when at least this bright vs cells with words.
+                                # One level for the whole sheet on purpose: following the
+                                # brightness cell to cell (to cross shadows) leaked from the
+                                # paper into a carpet on real photos.
+INK_CELL_MIN_INK = 0.03         # below this share of ink a cell is blank paper or a stray rule
+# Lines of text leave ink-free strips between them; weave, halftone and photos
+# don't, and a lone table rule leaves almost nothing but such strips.
+INK_BLANK_STRIPS_MIN = 0.15
+INK_BLANK_STRIPS_MAX = 0.80
+INK_WORD_CELL_MIN = 0.20        # share of a cell under word boxes that makes it "read"
+INK_UNREAD_MIN_CELLS = 12       # ignore a few stray cells (a stamp, a page number)
 
 
 def _ink_scan_eligible(file_type, ocr_pages):
@@ -1109,41 +1323,118 @@ def _ink_scan_pages(file_path, file_type):
         yield Image.open(file_path).convert("L"), 0
 
 
+def _page_text_cells(img, page):
+    """(unread, read): how many grid cells of one page hold text Azure Read left
+    without a word box, and how many hold recognized words.
+
+    A cell is unread text when all of this holds:
+    - it sits on the same sheet as the recognized words: about as bright as their
+      cells and reachable from them through such cells (a carpet, a desk or a
+      hand next to the page is neither);
+    - it has ink, measured against the local background, so a shadow lying
+      across the paper is not ink;
+    - the ink is arranged in lines: some strips across the cell, along either
+      axis because photos come rotated, are free of ink.
+    Pillow only, no numpy: the per-cell numbers come from box-filter resizes."""
+    from PIL import Image, ImageDraw, ImageFilter, ImageChops
+    scale = min(1.0, _INK_SCAN_MAX_DIM / max(img.size))
+    if scale < 1.0:
+        img = img.resize((max(1, int(img.size[0] * scale)),
+                          max(1, int(img.size[1] * scale))))
+    W, H = img.size
+    cols, rows = max(1, round(W / _INK_CELL)), max(1, round(H / _INK_CELL))
+    sx = W / (page.width or W)
+    sy = H / (page.height or H)
+
+    words = Image.new("L", (W, H), 0)
+    draw = ImageDraw.Draw(words)
+    for w in (getattr(page, "words", None) or []):
+        poly = w.polygon or []
+        if len(poly) < 6:
+            continue
+        draw.polygon([(poly[i] * sx, poly[i + 1] * sy)
+                      for i in range(0, len(poly), 2)], fill=255)
+    words = words.filter(ImageFilter.MaxFilter(_INK_MASK_DILATE))
+
+    background = img.filter(ImageFilter.BoxBlur(_INK_BG_RADIUS))
+    darker = ImageChops.subtract(
+        background.point(lambda p: int(p * INK_LOCAL_CONTRAST)), img).point(
+        lambda p: 255 if p > 0 else 0)
+    clearly = ImageChops.subtract(background, img).point(
+        lambda p: 255 if p >= _INK_MIN_DIFF else 0)
+    ink = ImageChops.multiply(darker, clearly)
+
+    def cells(im):
+        return list(im.resize((cols, rows), Image.BOX).getdata())
+
+    def blank_strips(strips):
+        # One stray pixel in a strip (JPEG speckle) must not make it "inked".
+        free = strips.point(lambda p: 255 if p < 12 else 0)
+        return list(free.resize((cols, rows), Image.BOX).getdata())
+
+    word_share = cells(words)
+    ink_share = cells(ink)
+    brightness = cells(background)
+    blank_rows = blank_strips(ink.resize((cols, H), Image.BOX))
+    blank_cols = blank_strips(ink.resize((W, rows), Image.BOX))
+
+    n = cols * rows
+    read = [word_share[i] >= INK_WORD_CELL_MIN * 255 for i in range(n)]
+    read_count = sum(read)
+    if not read_count:
+        return 0, 0
+    paper_level = sorted(brightness[i] for i in range(n) if read[i])[read_count // 2]
+    paper = [brightness[i] >= INK_PAPER_MIN_RATIO * paper_level for i in range(n)]
+
+    # Flood from the cells with words through paper cells: what we reach is the sheet.
+    on_sheet = list(read)
+    stack = [i for i in range(n) if read[i]]
+    while stack:
+        i = stack.pop()
+        r, c = divmod(i, cols)
+        for rr in (r - 1, r, r + 1):
+            for cc in (c - 1, c, c + 1):
+                if 0 <= rr < rows and 0 <= cc < cols:
+                    j = rr * cols + cc
+                    if not on_sheet[j] and paper[j]:
+                        on_sheet[j] = True
+                        stack.append(j)
+
+    unread = 0
+    for i in range(n):
+        if read[i] or not on_sheet[i] or word_share[i] >= 0.05 * 255:
+            continue
+        if ink_share[i] < INK_CELL_MIN_INK * 255:
+            continue
+        strips = max(blank_rows[i], blank_cols[i]) / 255
+        if INK_BLANK_STRIPS_MIN <= strips <= INK_BLANK_STRIPS_MAX:
+            unread += 1
+    return unread, read_count
+
+
 def _unread_ink_fraction(file_path, file_type, result):
-    """Fraction of dark, text-like pixels that fall outside every word box Azure
-    Read recognized — across pages, the worst page wins. High only when Azure
-    silently dropped a chunk of the page (a script it can't read). Returns 0.0 on
-    any error so a scan failure can never break the OCR flow."""
+    """Share of a page's text that Azure Read left without a word box, by area:
+    unread text cells / all text cells; across pages the worst page wins. High
+    only when Azure silently dropped a chunk of the page (a script it can't
+    read). Returns 0.0 on any error so a scan failure can never break the OCR flow."""
     try:
-        from PIL import Image, ImageDraw, ImageFilter, ImageChops
+        from PIL import Image
         pages = list(result.pages or [])
         worst = 0.0
         for img, idx in _ink_scan_pages(file_path, file_type):
             if idx >= len(pages):
                 break
             page = pages[idx]
-            scale = min(1.0, _INK_SCAN_MAX_DIM / max(img.size))
-            if scale < 1.0:
-                img = img.resize((max(1, int(img.size[0] * scale)),
-                                  max(1, int(img.size[1] * scale))))
-            W, H = img.size
-            sx = W / (page.width or W)
-            sy = H / (page.height or H)
-            ink = img.point(lambda p: 255 if p < INK_DARK_THRESHOLD else 0, mode="L")
-            total_ink = ink.histogram()[255]
-            if not total_ink:
-                continue
-            mask = Image.new("L", (W, H), 0)
-            draw = ImageDraw.Draw(mask)
-            for w in (getattr(page, "words", None) or []):
-                poly = w.polygon or []
-                if len(poly) < 6:
-                    continue
-                draw.polygon([(poly[i] * sx, poly[i + 1] * sy)
-                              for i in range(0, len(poly), 2)], fill=255)
-            mask = mask.filter(ImageFilter.MaxFilter(_INK_MASK_DILATE))
-            inside_ink = ImageChops.multiply(ink, mask).histogram()[255]
-            worst = max(worst, (total_ink - inside_ink) / total_ink)
+            # A photo sent as a file can carry an EXIF rotation that Azure applies
+            # and Pillow doesn't: when Azure's page is our image turned on its
+            # side, turn ours too, or the word boxes land on the wrong pixels.
+            if (img.width != img.height and getattr(page, "unit", None) == "pixel"
+                    and (round(page.width or 0), round(page.height or 0)) == (img.height, img.width)):
+                from PIL import ImageOps
+                img = ImageOps.exif_transpose(Image.open(file_path)).convert("L")
+            unread, read = _page_text_cells(img, page)
+            if unread >= INK_UNREAD_MIN_CELLS:
+                worst = max(worst, unread / (unread + read))
         return worst
     except Exception as ex:
         logger.warning(f"unread-ink scan failed: {ex!r}")
@@ -1213,10 +1504,17 @@ def run_llm_ocr(file_path, file_type, locale2):
             model=AZURE_OPENAI_DEPLOYMENT,
             messages=[{"role": "user", "content": content}],
             temperature=0,
-            max_tokens=8000,
+            max_tokens=min(LLM_OCR_MAX_TOKENS, LLM_OCR_MAX_TOKENS_PER_PAGE * max(1, len(images))),
             response_format={"type": "json_object"},
         )
-        segs = _parse_llm_segments(resp.choices[0].message.content or "")
+        choice = resp.choices[0]
+        segs = _parse_llm_segments(choice.message.content or "")
+        if not segs or choice.finish_reason != "stop":
+            # "length" = the answer hit the cap: a runaway or an over-long page.
+            # The JSON is cut short and does not parse, so nothing is returned.
+            logger.warning(f"LLM OCR gave no usable text: finish_reason={choice.finish_reason} "
+                           f"completion_tokens={getattr(resp.usage, 'completion_tokens', None)} "
+                           f"segments={len(segs)}")
         return "\n\n".join(t for _, t in segs), segs
     except Exception as ex:
         logger.error(f"LLM OCR failed: {ex!r}")
@@ -1228,7 +1526,7 @@ def _segments_from_raw(raw_segments, fallback_lang):
 
     Drops empty/voiceless spans, normalizes each like the Azure path, picks the
     language with the most text as dominant, and returns None for `segments` when
-    only one language remains (so the single-voice path is used)."""
+    one language is left after _tidy_segments (so the single-voice path is used)."""
     norm = []
     for loc, txt in (raw_segments or []):
         t = normalize_ocr_text(txt or "")
@@ -1236,12 +1534,16 @@ def _segments_from_raw(raw_segments, fallback_lang):
             norm.append((loc, t))
     if not norm:
         return fallback_lang, None
+    # The model tags Cyrillic by guess too: let the letters settle ru/uk before
+    # picking the main language, so a Ukrainian page it called "ru" is read in
+    # Ukrainian.
+    norm = [((_cyrillic_evidence(t) or loc) if loc in ("ru", "uk") else loc, t)
+            for loc, t in norm]
     totals = defaultdict(int)
     for loc, t in norm:
         totals[loc] += len(t)
     dominant = max(totals, key=totals.get)
-    segments = norm if len(totals) > 1 else None
-    return dominant, segments
+    return dominant, _tidy_segments(norm, dominant, joiner="\n\n")
 
 
 def run_fallback_ocr(file_path, file_type, locale2):
@@ -1282,16 +1584,6 @@ def normalize_ocr_text(raw_text: str) -> str:
 
 def escape_ssml(text: str) -> str:
     return html.escape(text)
-
-def convert_mp3_to_ogg(mp3_path: str, ogg_path: str) -> None:
-    import subprocess
-    result = subprocess.run(
-        ['ffmpeg', '-y', '-i', mp3_path, '-c:a', 'libopus', '-b:a', '64k', ogg_path],
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE
-    )
-    if result.returncode != 0:
-        logger.error(f"ffmpeg error: {result.stderr.decode(errors='ignore')}")
-        raise RuntimeError("Audio conversion failed.")
 
 def is_supported_file(file) -> bool:
     mtype = getattr(file, "mime_type", None)
@@ -1589,6 +1881,9 @@ class OcrResult(NamedTuple):
     # Ordered (locale2, text) spans for a multilingual page, else None. When set,
     # synthesis reads each span with its own voice instead of one voice for all.
     segments: Optional[list] = None
+    # Why the LLM engine was asked to re-read the page (see _rescue_reason), or
+    # None. Set even when the LLM result was not used, so telemetry shows it.
+    rescue_reason: Optional[str] = None
 
 
 def extract_text(file_path: str, file_type: str, pinned_lang: str = None) -> OcrResult:
@@ -1623,54 +1918,146 @@ def extract_text(file_path: str, file_type: str, pinned_lang: str = None) -> Ocr
         for line in page.lines:
             extracted_text += line.content + "\n"
     normalized_text = normalize_ocr_text(extracted_text)
-    locale2 = None
-    if normalized_text.strip():
-        script_lang = detect_script_language(normalized_text)
-        if script_lang and script_lang in VOICE_MAP:
-            # A distinct script is authoritative — Azure's per-line guess is
-            # unreliable for these (e.g. Georgian was detected as Thai).
-            locale2, conf, coverage = script_lang, 1.0, 1.0
-        else:
-            locale2, conf, coverage = detect_dominant_language(result)
+    locale2, conf, coverage, script_lang, raw_segments = _read_languages(result, normalized_text)
+    reason = _rescue_reason(file_path, file_type, result, normalized_text, locale2,
+                            raw_segments, ocr_pages)
+    segments = _tidy_segments(raw_segments, locale2) if raw_segments else None
 
-    segments = build_language_segments(result, locale2) if locale2 else None
-    suspect_segment = segments and any(
-        not _segment_script_matches(loc, text) for loc, text in segments)
-    hidden_script = bool(locale2) and _has_hidden_distinct_script(normalized_text, locale2)
-
-    # Reasons to distrust Azure's result and try the LLM engine:
-    #  - it found nothing, or what it found isn't a language we have a voice for;
-    #  - it tagged a span as a distinct-alphabet language whose own script isn't
-    #    actually there (a Georgian page coming back tagged Thai+English+Indo);
-    #  - a chunk of the extracted text is in a distinct script it never tagged.
-    # Real multilingual Latin/Cyrillic pairs (kk+ru+en etc.) have no script to
-    # mismatch and are left alone.
-    needs_rescue = (not normalized_text.strip() or locale2 not in VOICE_MAP
-                    or suspect_segment or hidden_script)
-
-    # Last resort, and the only signal for the worst case: Azure can silently
-    # DROP text in a script it can't read when the page also has a readable
-    # language, leaving NO trace in the result (a Georgian+English contract
-    # comes back as clean, confident English with the Georgian column simply
-    # gone). Catch it by scanning the image for text-like ink Azure never
-    # covered with a word box. Only worth the pixels when the LLM can rescue.
-    if (not needs_rescue and OCR_FALLBACK == "llm" and _azure_openai_configured()
-            and _ink_scan_eligible(file_type, ocr_pages)
-            and _unread_ink_fraction(file_path, file_type, result) >= UNREAD_INK_MIN_FRACTION):
-        needs_rescue = True
-
-    if needs_rescue:
+    if reason:
         if OCR_FALLBACK == "llm" and _azure_openai_configured():
             raw, raw_segments = run_llm_ocr(file_path, file_type, pinned_lang)
             text = normalize_ocr_text(raw or "")
-            if text.strip():
+            if text.strip() and _llm_text_accepted(reason, text, normalized_text):
                 dominant, rescued_segments = _segments_from_raw(raw_segments, pinned_lang or "en")
-                return OcrResult(text, ocr_pages, dominant, 1.0, 1.0, None, True, rescued_segments)
-        if not normalized_text.strip():
-            return OcrResult("", ocr_pages, None, 0.0, 0.0, None, False)
+                return OcrResult(text, ocr_pages, dominant, 1.0, 1.0, None, True,
+                                 rescued_segments, reason)
+            if text.strip():
+                reason += "_rejected"
+        # Nothing to read: Azure found no text, or it misread another alphabet
+        # from start to end and the LLM could not help. Reading that aloud gave a
+        # minute and a half of noise in a Thai voice (dev, 2026-12-28); "no text
+        # found" is the honest answer.
+        if not normalized_text.strip() or reason == "page_script_mismatch":
+            return OcrResult("", ocr_pages, None, 0.0, 0.0, None, False, None, reason)
 
     return OcrResult(normalized_text, ocr_pages, locale2, conf, coverage,
-                     script_lang, False, segments)
+                     script_lang, False, segments, reason)
+
+
+def _read_languages(result, normalized_text):
+    """What language an Azure Read result is in: (locale2, confidence, coverage,
+    script_lang, raw_segments). raw_segments are Azure's tags as given, for
+    _rescue_reason; _tidy_segments turns them into what is read aloud."""
+    if not normalized_text.strip():
+        return None, 0.0, 0.0, None, None
+    script_lang = detect_script_language(normalized_text)
+    if script_lang and script_lang in VOICE_MAP:
+        # A distinct script is authoritative — Azure's per-line guess is
+        # unreliable for these (e.g. Georgian was detected as Thai).
+        locale2, conf, coverage = script_lang, 1.0, 1.0
+    else:
+        locale2, conf, coverage = detect_dominant_language(result)
+        locale2, conf, coverage = _settle_cyrillic_dominant(result, locale2, conf, coverage)
+    raw_segments = _raw_language_segments(result, locale2) if locale2 else None
+    return locale2, conf, coverage, script_lang, raw_segments
+
+
+# An LLM transcription replaces Azure's on the pixel trigger only when a script
+# makes up at least this share of its letters and is (nearly) absent from Azure's.
+LLM_NEW_SCRIPT_MIN_SHARE = 0.05
+
+
+def _llm_text_accepted(reason, llm_text, azure_text):
+    """Whether the LLM's transcription should replace Azure Read's.
+
+    For every reason but the pixel scan Azure's text is known to be wrong, so
+    yes. The pixel scan is a guess from the image, and Azure's text is a
+    verbatim reading that a listener who can't see the page relies on: it gives
+    way only when the model actually found what the scan suspected — text in a
+    distinct script that Azure's reading lacks. Otherwise the scan misfired (a
+    photo with a busy background) and the model's retelling of a page Azure
+    read correctly is thrown away."""
+    if reason != "unread_ink":
+        return True
+    llm_shares, _ = _script_shares(llm_text)
+    azure_shares, _ = _script_shares(azure_text)
+    return any(share >= LLM_NEW_SCRIPT_MIN_SHARE and azure_shares.get(lang, 0.0) < share / 2
+               for lang, share in llm_shares.items())
+
+
+# Azure's tags on a page it could not read look like confetti: a "main" language
+# in a foreign alphabet plus several small unrelated ones. The Georgian test
+# page came back as Thai with 4 to 6 tagged languages (Welsh, Uzbek, Javanese…)
+# both as a PNG and as JPEGs of quality 70-90, a third of its letters Thai.
+PAGE_MISMATCH_MIN_TAGS = 4
+PAGE_SCRIPT_ABSENT_SHARE = 0.05
+
+
+def _page_script_mismatch(result, locale2, text):
+    """True when Azure named a distinct-alphabet language as the page language
+    and the text does not bear it out: the alphabet is all but absent, or it is
+    a minority of the letters and the tags are confetti. A page honestly half in
+    that alphabet and half in English (two tags) is left alone — sending it to
+    the LLM would trade a verbatim reading for a retelling."""
+    if locale2 not in _SCRIPT_RANGE_LANGS:
+        return False
+    shares, _ = _script_shares(text)
+    if locale2 in ("zh", "ja"):          # Han counts for either
+        share = shares.get("zh", 0.0) + shares.get("ja", 0.0)
+    else:
+        share = shares.get(locale2, 0.0)
+    if share >= 0.5:
+        return False
+    if share < PAGE_SCRIPT_ABSENT_SHARE:
+        return True
+    tags = {((getattr(lang, "locale", "") or "")[:2]).lower()
+            for lang in (getattr(result, "languages", None) or [])}
+    tags.discard("")
+    return len(tags) >= PAGE_MISMATCH_MIN_TAGS
+
+
+def _rescue_reason(file_path, file_type, result, normalized_text, locale2, segments,
+                   ocr_pages, llm_available=None):
+    """Why Azure Read's result can't be trusted and the LLM engine should re-read
+    the page, or None when the result stands. Cheapest signals first:
+
+    - no_text / no_voice: it found nothing, or not a language we have a voice for;
+    - page_script_mismatch: it named a distinct-alphabet language as the page
+      language and the text does not bear it out (see _page_script_mismatch);
+    - script_mismatch: on a multilingual page it tagged a span as a
+      distinct-alphabet language whose own script isn't actually there (a
+      Georgian page tagged Thai+English+Indonesian);
+    - hidden_script: a chunk of the text is in a distinct script it never tagged;
+    - unread_ink: the worst case, visible only in the pixels. Azure can silently
+      DROP text in a script it can't read when the page also has a readable
+      language, leaving NO trace in the result (a Georgian+English contract comes
+      back as clean, confident English with the Georgian column simply gone).
+
+    Real multilingual Latin/Cyrillic pairs (kk+ru+en etc.) have no script to
+    mismatch and are left alone. `segments` are Azure's tags as given
+    (_raw_language_segments), before any are folded into another voice.
+    llm_available lets the qa bench ask "would this page be rescued in prod" on a
+    machine without Azure OpenAI keys."""
+    if not normalized_text.strip():
+        return "no_text"
+    if locale2 not in VOICE_MAP:
+        return "no_voice"
+    # The page language itself first: Azure can call a whole Georgian page Thai
+    # (seen on dev, 2026-12-28: the same page that came back split into several
+    # languages as a PNG got one tag after Telegram's JPEG compression).
+    if _page_script_mismatch(result, locale2, normalized_text):
+        return "page_script_mismatch"
+    if segments and any(not _segment_script_matches(loc, text) for loc, text in segments):
+        return "script_mismatch"
+    if _has_hidden_distinct_script(normalized_text, locale2):
+        return "hidden_script"
+    if llm_available is None:
+        llm_available = OCR_FALLBACK == "llm" and _azure_openai_configured()
+    # The pixel scan is only worth running when the LLM can act on it.
+    if (llm_available and _ink_scan_eligible(file_type, ocr_pages)
+            and _unread_ink_fraction(file_path, file_type, result) >= UNREAD_INK_MIN_FRACTION):
+        return "unread_ink"
+    return None
 
 
 async def _safe_edit_text(message, text, **kwargs):
@@ -1696,14 +2083,18 @@ async def _process_file_payload(
         file_type: str,
         file_size_kb: Optional[int],
         cost_credits: int,
+        queue_ms: Optional[int] = None,
+        media_group: Optional[bool] = None,
 ) -> None:
     """Download → OCR/detect → synthesize flow for an accepted file payload."""
     user_id = update.effective_user.id
     chat_id = update.effective_chat.id
-    # reply_markup also clears the legacy 1/2/3 language reply-keyboard from older
-    # versions so it disappears on the user's next file (no-op if they never had it).
-    status_message = await context.bot.send_message(
-        chat_id, t(update, "analyzing"), reply_markup=ReplyKeyboardRemove())
+    # No reply_markup here: Telegram refuses to edit a message that was sent with
+    # a reply keyboard (ReplyKeyboardRemove included), so every later status edit
+    # failed and went out as one more message — noise for a screen reader. The
+    # legacy 1/2/3 keyboard is still cleared in on_text_message.
+    status_message = await context.bot.send_message(chat_id, t(update, "analyzing"))
+    telemetry = {"queue_ms": queue_ms, "media_group": media_group}
     stop_typing = asyncio.Event()
     typing_task = asyncio.create_task(_keep_typing(context.bot, chat_id, stop_typing))
     file_path = None
@@ -1725,11 +2116,13 @@ async def _process_file_payload(
                 await context.bot.send_message(chat_id, t(update, "help"))
                 log_usage(user_id, status="failure", reason="no_text_fallback",
                           file_type=file_type, file_size_kb=file_size_kb, duration_ms=ocr_ms,
-                          cost_credits=cost_credits)
+                          cost_credits=cost_credits, ocr_engine="llm", **telemetry)
                 return
+            telemetry["ocr_engine"] = "llm"
             context.user_data["ocr_job"] = {
                 "text": normalized_text, "ocr_pages": ocr.ocr_pages, "ocr_ms": ocr_ms,
                 "file_type": file_type, "file_size_kb": file_size_kb, "cost_credits": cost_credits,
+                "telemetry": telemetry,
             }
             info = VOICE_MAP[default_lang]
             await _safe_edit_text(status_message,
@@ -1740,10 +2133,14 @@ async def _process_file_payload(
             return
 
         hint_lang = default_lang if default_lang in OCR_LOCALE_HINT_LANGS else None
-        ocr = extract_text(file_path, file_type, pinned_lang=hint_lang)
+        # In a thread: OCR takes seconds, and blocking the event loop kept the
+        # webhook from answering Telegram, which then re-sent the same update.
+        ocr = await asyncio.to_thread(extract_text, file_path, file_type, hint_lang)
         normalized_text = ocr.text
         ocr_pages = ocr.ocr_pages
         ocr_ms = round((time.monotonic() - t0) * 1000)
+        telemetry["ocr_engine"] = "llm" if ocr.used_fallback else "read"
+        telemetry["rescue_reason"] = ocr.rescue_reason
 
         if not normalized_text.strip():
             logger.info(f"User {user_id} uploaded a file with no detectable text")
@@ -1751,15 +2148,17 @@ async def _process_file_payload(
             await context.bot.send_message(chat_id, t(update, "help"))
             log_usage(user_id, status="failure", reason="no_text", ocr_pages=ocr_pages,
                       file_type=file_type, file_size_kb=file_size_kb, duration_ms=ocr_ms,
-                      cost_credits=cost_credits)
+                      cost_credits=cost_credits, **telemetry)
             return
 
         locale2, conf, coverage = ocr.locale2, ocr.confidence, ocr.coverage
-        logger.info(f"User {user_id}: script={ocr.script_lang} lang={locale2} conf={conf:.2f} coverage={coverage:.2f}")
+        logger.info(f"User {user_id}: script={ocr.script_lang} lang={locale2} conf={conf:.2f} "
+                    f"coverage={coverage:.2f} engine={telemetry['ocr_engine']} "
+                    f"rescue={ocr.rescue_reason}")
         context.user_data["ocr_job"] = {
             "text": normalized_text, "ocr_pages": ocr_pages, "ocr_ms": ocr_ms,
             "file_type": file_type, "file_size_kb": file_size_kb, "cost_credits": cost_credits,
-            "segments": ocr.segments,
+            "segments": ocr.segments, "telemetry": telemetry,
         }
 
         if default_lang in VOICE_MAP:
@@ -1807,7 +2206,7 @@ async def _process_file_payload(
         log_usage(user_id, status="failure", reason="ocr_exception",
                   file_type=file_type, file_size_kb=file_size_kb,
                   duration_ms=round((time.monotonic() - t0) * 1000),
-                  cost_credits=cost_credits)
+                  cost_credits=cost_credits, **telemetry)
     finally:
         stop_typing.set()
         typing_task.cancel()
@@ -1849,6 +2248,7 @@ async def handle_file(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             "file_type": file_type,
             "file_size_kb": file_size_kb,
             "cost": cost,
+            "media_group": bool(update.message.media_group_id),
         }
         log_growth_event(user_id, event_type="precost_prompt_shown", source=str(cost))
         await update.message.reply_text(
@@ -1877,8 +2277,16 @@ async def handle_file(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                   file_type=file_type, file_size_kb=file_size_kb, cost_credits=cost)
         return
 
+    # How long the message waited for us: the container waking up, plus any
+    # earlier update still being processed (updates are handled one at a time,
+    # so photo N of an album also waits for photos 1..N-1).
+    queue_ms = None
+    if update.message.date:
+        queue_ms = max(0, round((datetime.now(timezone.utc) - update.message.date).total_seconds() * 1000))
     await _process_file_payload(update, context, file_id=file_id, file_type=file_type,
-                                file_size_kb=file_size_kb, cost_credits=cost)
+                                file_size_kb=file_size_kb, cost_credits=cost,
+                                queue_ms=queue_ms,
+                                media_group=bool(update.message.media_group_id))
 
 
 async def on_precost_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1927,6 +2335,8 @@ async def on_precost_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         file_type=pending.get("file_type") or "other",
         file_size_kb=pending.get("file_size_kb"),
         cost_credits=cost,
+        # No queue_ms here: the wait was the user reading the prompt, not us.
+        media_group=pending.get("media_group"),
     )
 
 def prepare_tts_text(text: str, locale2: str) -> str:
@@ -1975,7 +2385,8 @@ def _voice_ssml_block(seg_text: str, seg_locale: str) -> str:
 
 
 def synthesize_to_file(text: str, locale2: str, out_path: str, segments=None):
-    """Synthesize `text` to an MP3 at out_path using the voice for locale2
+    """Synthesize `text` to an Ogg/Opus file at out_path (the format Telegram
+    voice messages use, see speech_config) with the voice for locale2
     (English fallback). Returns the Azure SpeechSynthesisResult so callers can
     inspect result.reason / cancellation_details. No Telegram coupling, so it's
     reusable by the qa toolkit.
@@ -1999,6 +2410,19 @@ def synthesize_to_file(text: str, locale2: str, out_path: str, segments=None):
     result = synthesizer.speak_ssml_async(ssml).get()
     del synthesizer
     return result
+
+
+def _audio_seconds(result):
+    """Length of the synthesized audio in whole seconds, for sendVoice, or None.
+
+    Telegram works out the duration of an uploaded voice file by itself only
+    while the file is small (up to about 1 MB). Past that the voice message
+    arrived showing 0:00 — seen on dev on 2026-12-28 with a 2-minute page — so
+    we always say how long the audio is; the Speech SDK knows."""
+    try:
+        return max(1, round(result.audio_duration.total_seconds()))
+    except Exception:
+        return None
 
 
 async def synthesize_and_send(update: Update, context: ContextTypes.DEFAULT_TYPE,
@@ -2025,8 +2449,8 @@ async def synthesize_and_send(update: Update, context: ContextTypes.DEFAULT_TYPE
     file_type = job.get("file_type")
     file_size_kb = job.get("file_size_kb")
     cost_credits = job.get("cost_credits")
+    telemetry = dict(job.get("telemetry") or {})
 
-    audio_path = None
     ogg_path = None
     t0 = time.monotonic()
     stop_typing = asyncio.Event()
@@ -2046,9 +2470,11 @@ async def synthesize_and_send(update: Update, context: ContextTypes.DEFAULT_TYPE
                 chat_id, t(update, "generating_audio").format(lang=lang_label)
             )
 
-        audio_path = f"{tempfile.mktemp()}.mp3"
+        ogg_path = f"{tempfile.mktemp()}.ogg"
         segments = job.get("segments") if use_segments else None
-        result = synthesize_to_file(normalized_text, locale2, audio_path, segments=segments)
+        telemetry["voices"] = len({loc for loc, _ in segments}) if segments else 1
+        result = await asyncio.to_thread(
+            synthesize_to_file, normalized_text, locale2, ogg_path, segments)
 
         if result.reason != ResultReason.SynthesizingAudioCompleted:
             error_message = "Speech synthesis failed."
@@ -2062,20 +2488,18 @@ async def synthesize_and_send(update: Update, context: ContextTypes.DEFAULT_TYPE
             await context.bot.send_message(chat_id, t(update, "help"))
             log_usage(user_id, status="failure", reason="synthesis_error", language=info["name"],
                       ocr_pages=ocr_pages, file_type=file_type, file_size_kb=file_size_kb,
-                      duration_ms=elapsed_ms(), cost_credits=cost_credits)
+                      duration_ms=elapsed_ms(), cost_credits=cost_credits, **telemetry)
             return
 
-        ogg_path = f"{tempfile.mktemp()}.ogg"
-        convert_mp3_to_ogg(audio_path, ogg_path)
-
         with open(ogg_path, "rb") as voice_file:
-            await context.bot.send_voice(chat_id=chat_id, voice=voice_file)
+            await context.bot.send_voice(chat_id=chat_id, voice=voice_file,
+                                         duration=_audio_seconds(result))
         await context.bot.send_message(chat_id, t(update, "playback_tip"))
         await context.bot.send_message(chat_id, t(update, "help"))
         logger.info(f"User {user_id} processed a file in language {locale2}")
         log_usage(user_id, status="success", language=info["name"], ocr_pages=ocr_pages,
                   tts_chars=len(normalized_text), file_type=file_type, file_size_kb=file_size_kb,
-                  duration_ms=elapsed_ms(), cost_credits=cost_credits)
+                  duration_ms=elapsed_ms(), cost_credits=cost_credits, **telemetry)
 
     except Exception as e:
         logger.error(f"Exception for user {user_id}: {e!r}")
@@ -2084,7 +2508,7 @@ async def synthesize_and_send(update: Update, context: ContextTypes.DEFAULT_TYPE
         await context.bot.send_message(chat_id, t(update, "help"))
         log_usage(user_id, status="failure", reason="exception", language=info["name"],
                   ocr_pages=ocr_pages, file_type=file_type, file_size_kb=file_size_kb,
-                  duration_ms=elapsed_ms(), cost_credits=cost_credits)
+                  duration_ms=elapsed_ms(), cost_credits=cost_credits, **telemetry)
     finally:
         stop_typing.set()
         typing_task.cancel()
@@ -2097,8 +2521,7 @@ async def synthesize_and_send(update: Update, context: ContextTypes.DEFAULT_TYPE
                 await status_message.delete()
         except Exception:
             pass
-        for path in [audio_path, ogg_path]:
-            remove_temp_file(path)
+        remove_temp_file(ogg_path)
         context.user_data.pop("ocr_job", None)
 
 
@@ -2186,18 +2609,17 @@ async def on_onboarding_callback(update: Update, context: ContextTypes.DEFAULT_T
         locale2 = resolve_ui_lang(update)
         if locale2 not in VOICE_MAP:
             locale2 = "en"
-        audio_path = f"{tempfile.mktemp()}.mp3"
         ogg_path = f"{tempfile.mktemp()}.ogg"
         try:
-            await asyncio.to_thread(synthesize_to_file, t(update, "mission_short_audio"), locale2, audio_path)
-            await asyncio.to_thread(convert_mp3_to_ogg, audio_path, ogg_path)
+            result = await asyncio.to_thread(
+                synthesize_to_file, t(update, "mission_short_audio"), locale2, ogg_path)
             with open(ogg_path, "rb") as voice_file:
-                await context.bot.send_voice(chat_id=update.effective_chat.id, voice=voice_file)
+                await context.bot.send_voice(chat_id=update.effective_chat.id, voice=voice_file,
+                                             duration=_audio_seconds(result))
         except Exception as ex:
             logger.warning(f"mission audio failed: {ex!r}")
             await context.bot.send_message(update.effective_chat.id, t(update, "mission_audio_error"))
         finally:
-            remove_temp_file(audio_path)
             remove_temp_file(ogg_path)
 
 
@@ -2529,6 +2951,9 @@ async def _post_init(application) -> None:
     bot descriptions in the background (they aren't needed to serve requests, so
     we don't block cold-start readiness on them)."""
     from telegram import BotCommand, BotCommandScopeChat
+    # Which bot answers in which environment: dev and prod are different bots,
+    # and the username is the only way to tell them apart from a Telegram client.
+    logger.info(f"Bot @{application.bot.username} is up (env={BOT_ENV})")
     public_cmds = [
         BotCommand("start", "Start / how it works"),
         BotCommand("help", "How to use the bot"),

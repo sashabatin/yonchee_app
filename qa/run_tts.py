@@ -65,7 +65,7 @@ def main():
         sample = samples.get(lang, "Hello, this is a test.")
         text = sample[0] if isinstance(sample, list) else sample  # TEXTS=list, NUMBER_TEXTS=str
         row.update({"voice": app.VOICE_MAP[lang]["voice"], "chars": len(text)})
-        out = OUT_DIR / (f"num-{lang}.mp3" if args.numbers else f"{lang}.mp3")
+        out = OUT_DIR / (f"num-{lang}.ogg" if args.numbers else f"{lang}.ogg")
         t0 = time.monotonic()
         try:
             res = app.synthesize_to_file(text, lang, str(out))

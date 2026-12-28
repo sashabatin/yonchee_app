@@ -43,9 +43,7 @@ Yonchee Bot is a Telegram bot designed to assist vision-impaired individuals by 
    TELEGRAM_API_TOKEN=...
    ```
 
-4. **Install ffmpeg and add it to your PATH** (see below).
-
-5. **Run the bot:**
+4. **Run the bot:**
    ```bash
    python app.py
    ```
@@ -64,37 +62,6 @@ Yonchee Bot is a Telegram bot designed to assist vision-impaired individuals by 
 | `WEBHOOK_SECRET`                 | ⬜       | Optional `secret_token` Telegram must echo on each webhook call.        |
 | `BOT_ENV`                        | ⬜       | `dev` / `prod` tag attached to usage telemetry (defaults to `local`).   |
 | `APPINSIGHTS_INSTRUMENTATIONKEY` | ⬜       | Enables Application Insights logging + usage dashboard.                 |
-
----
-
-## How to Add ffmpeg to Windows PATH
-
-1. **Extract ffmpeg**  
-   After downloading, extract the ffmpeg archive to a folder (e.g., `C:\ffmpeg`).
-
-2. **Locate the `bin` Directory**  
-   Example:  
-   `C:\ffmpeg\ffmpeg-<version>-essentials_build\bin`
-
-3. **Copy the Full Path**  
-   Copy the full path to the `bin` folder.
-
-4. **Add the Path to Windows Environment Variables**
-   - Press <kbd>Win</kbd> + <kbd>S</kbd> and type `environment variables`, then select **Edit the system environment variables**.
-   - In the **System Properties** window, click **Environment Variables...**.
-   - In the **System variables** section, scroll down and select the `Path` variable, then click **Edit...**.
-   - Click **New** and paste the path to the `bin` folder you copied earlier.
-   - Click **OK** on all windows to save and close.
-
-5. **Verify Installation**
-   - Open a new Command Prompt window and run:
-     ```
-     ffmpeg -version
-     ```
-   - You should see version information for ffmpeg if everything is set up correctly.
-
-**Note:**  
-Adding ffmpeg to your PATH allows your bot to use ffmpeg from anywhere on your system.
 
 ---
 
@@ -156,7 +123,6 @@ Use that repository for business decisions and launch planning; use this reposit
 
 ## Troubleshooting
 
-- If you have issues with ffmpeg, verify it is on your PATH.
 - For Azure deployment errors, check your GitHub Actions logs and Azure Portal logs.
 - For full troubleshooting and deployment details, see [docs/DEPLOY.md](docs/DEPLOY.md).
 
