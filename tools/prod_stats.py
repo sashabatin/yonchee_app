@@ -61,8 +61,11 @@ def az(*args, body=None, retries=3):
             tmp.close()
             cmd += ["--body", "@" + tmp.name]
         for attempt in range(retries):
+            # az is Python: without these it prints in the console code page on
+            # Windows and silently drops Cyrillic (language names) from its JSON.
+            env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
             run = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
-                                 errors="replace")
+                                 errors="replace", env=env)
             if run.returncode == 0 or "Too Many Requests" not in run.stderr:
                 break
             if attempt < retries - 1:

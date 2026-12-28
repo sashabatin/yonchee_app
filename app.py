@@ -2330,6 +2330,19 @@ def synthesize_to_file(text: str, locale2: str, out_path: str, segments=None):
     return result
 
 
+def _audio_seconds(result):
+    """Length of the synthesized audio in whole seconds, for sendVoice, or None.
+
+    Telegram works out the duration of an uploaded voice file by itself only
+    while the file is small (up to about 1 MB). Past that the voice message
+    arrived showing 0:00 — seen on dev on 2026-12-28 with a 2-minute page — so
+    we always say how long the audio is; the Speech SDK knows."""
+    try:
+        return max(1, round(result.audio_duration.total_seconds()))
+    except Exception:
+        return None
+
+
 async def synthesize_and_send(update: Update, context: ContextTypes.DEFAULT_TYPE,
                               locale2: str, status_message=None,
                               use_segments: bool = False) -> None:
@@ -2397,7 +2410,8 @@ async def synthesize_and_send(update: Update, context: ContextTypes.DEFAULT_TYPE
             return
 
         with open(ogg_path, "rb") as voice_file:
-            await context.bot.send_voice(chat_id=chat_id, voice=voice_file)
+            await context.bot.send_voice(chat_id=chat_id, voice=voice_file,
+                                         duration=_audio_seconds(result))
         await context.bot.send_message(chat_id, t(update, "playback_tip"))
         await context.bot.send_message(chat_id, t(update, "help"))
         logger.info(f"User {user_id} processed a file in language {locale2}")
@@ -2515,9 +2529,11 @@ async def on_onboarding_callback(update: Update, context: ContextTypes.DEFAULT_T
             locale2 = "en"
         ogg_path = f"{tempfile.mktemp()}.ogg"
         try:
-            await asyncio.to_thread(synthesize_to_file, t(update, "mission_short_audio"), locale2, ogg_path)
+            result = await asyncio.to_thread(
+                synthesize_to_file, t(update, "mission_short_audio"), locale2, ogg_path)
             with open(ogg_path, "rb") as voice_file:
-                await context.bot.send_voice(chat_id=update.effective_chat.id, voice=voice_file)
+                await context.bot.send_voice(chat_id=update.effective_chat.id, voice=voice_file,
+                                             duration=_audio_seconds(result))
         except Exception as ex:
             logger.warning(f"mission audio failed: {ex!r}")
             await context.bot.send_message(update.effective_chat.id, t(update, "mission_audio_error"))
