@@ -299,6 +299,40 @@ def run():
     check("a small span with a wrong-script tag still triggers the rescue",
           result12.used_fallback is True and result12.rescue_reason == "script_mismatch")
 
+    # The same failure with ONE tag: after Telegram's JPEG compression Azure
+    # called the whole Georgian page Thai, 60% coverage and nothing else with a
+    # voice. No segments to compare, so the page language itself is checked
+    # against the letters: there is no Thai in this text.
+    whole = "bodydamb ambafonmmmda zarfombin nbgnbgfon ancamaom " * 3
+    one_wrong_tag = _Result(whole, [_Lang("th-TH", 0.97, [(0, int(len(whole) * 0.6))]),
+                                    _Lang("jv-ID", 0.5, [(int(len(whole) * 0.6), 20)])])
+    with patch.object(app.doc_client, "begin_analyze_document",
+                       return_value=_Poller(one_wrong_tag)), \
+         patch.object(app, "run_llm_ocr",
+                       return_value=(rescued_text, [("ka", rescued_text)])), \
+         patch.object(app, "_unread_ink_fraction", return_value=0.0), \
+         patch.object(app, "OCR_FALLBACK", "llm"), \
+         patch.object(app, "_azure_openai_configured", return_value=True):
+        result13 = app.extract_text(fake_path, "image")
+
+    check("a page tagged Thai without Thai letters triggers the rescue",
+          result13.used_fallback is True and result13.locale2 == "ka"
+          and result13.rescue_reason == "script_mismatch")
+
+    # A real Thai page is not touched.
+    thai = "ภาษาไทยเป็นภาษาราชการของประเทศไทย " * 3
+    real_thai = _Result(thai, [_Lang("th-TH", 0.98, [(0, len(thai))])])
+    with patch.object(app.doc_client, "begin_analyze_document",
+                       return_value=_Poller(real_thai)), \
+         patch.object(app, "run_llm_ocr", side_effect=AssertionError("should not be called")), \
+         patch.object(app, "_unread_ink_fraction", return_value=0.0), \
+         patch.object(app, "OCR_FALLBACK", "llm"), \
+         patch.object(app, "_azure_openai_configured", return_value=True):
+        result14 = app.extract_text(fake_path, "image")
+
+    check("a real Thai page stays on Azure Read",
+          result14.locale2 == "th" and result14.used_fallback is False)
+
     os.remove(fake_path)
     print()
     if failures:

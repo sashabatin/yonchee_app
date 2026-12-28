@@ -1948,8 +1948,9 @@ def _rescue_reason(file_path, file_type, result, normalized_text, locale2, segme
     the page, or None when the result stands. Cheapest signals first:
 
     - no_text / no_voice: it found nothing, or not a language we have a voice for;
-    - script_mismatch: it tagged a span as a distinct-alphabet language whose own
-      script isn't actually there (a Georgian page tagged Thai+English+Indonesian);
+    - script_mismatch: it tagged the page or a span as a distinct-alphabet language
+      whose own script isn't actually there (a Georgian page tagged Thai, or
+      Thai+English+Indonesian);
     - hidden_script: a chunk of the text is in a distinct script it never tagged;
     - unread_ink: the worst case, visible only in the pixels. Azure can silently
       DROP text in a script it can't read when the page also has a readable
@@ -1965,6 +1966,11 @@ def _rescue_reason(file_path, file_type, result, normalized_text, locale2, segme
         return "no_text"
     if locale2 not in VOICE_MAP:
         return "no_voice"
+    # The page language itself first: Azure can call a whole Georgian page Thai
+    # (seen on dev, 2026-12-28: the same page that came back split into several
+    # languages as a PNG got one tag after Telegram's JPEG compression).
+    if not _segment_script_matches(locale2, normalized_text):
+        return "script_mismatch"
     if segments and any(not _segment_script_matches(loc, text) for loc, text in segments):
         return "script_mismatch"
     if _has_hidden_distinct_script(normalized_text, locale2):

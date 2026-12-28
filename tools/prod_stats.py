@@ -53,29 +53,37 @@ def az(*args, body=None, retries=3):
     if not exe:
         sys.exit("az CLI not found. Install it and run `az login`.")
     cmd = [exe, *args, "-o", "json"]
-    tmp = None
+    tmp = out_file = None
     try:
+        if args and args[0] == "rest":
+            # Piped az output goes through the console code page on Windows and
+            # silently loses Cyrillic (language names); a file keeps UTF-8.
+            out_file = tempfile.NamedTemporaryFile(suffix=".json", delete=False)
+            out_file.close()
+            cmd += ["--output-file", out_file.name]
         if body is not None:
             tmp = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8")
             json.dump(body, tmp)
             tmp.close()
             cmd += ["--body", "@" + tmp.name]
         for attempt in range(retries):
-            # az is Python: without these it prints in the console code page on
-            # Windows and silently drops Cyrillic (language names) from its JSON.
-            env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
             run = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
-                                 errors="replace", env=env)
+                                 errors="replace")
             if run.returncode == 0 or "Too Many Requests" not in run.stderr:
                 break
             if attempt < retries - 1:
                 time.sleep(30 * (attempt + 1))
+        text = run.stdout
+        if out_file and run.returncode == 0:
+            with open(out_file.name, encoding="utf-8") as f:
+                text = f.read()
     finally:
-        if tmp:
-            os.unlink(tmp.name)
+        for f in (tmp, out_file):
+            if f and os.path.exists(f.name):
+                os.unlink(f.name)
     if run.returncode != 0:
         sys.exit(f"az {' '.join(args[:3])} failed:\n{run.stderr.strip()[:800]}")
-    return json.loads(run.stdout) if run.stdout.strip() else None
+    return json.loads(text) if text.strip() else None
 
 
 _cache = {}
