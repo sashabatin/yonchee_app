@@ -2853,6 +2853,9 @@ async def _post_init(application) -> None:
     bot descriptions in the background (they aren't needed to serve requests, so
     we don't block cold-start readiness on them)."""
     from telegram import BotCommand, BotCommandScopeChat
+    # Which bot answers in which environment: dev and prod are different bots,
+    # and the username is the only way to tell them apart from a Telegram client.
+    logger.info(f"Bot @{application.bot.username} is up (env={BOT_ENV})")
     public_cmds = [
         BotCommand("start", "Start / how it works"),
         BotCommand("help", "How to use the bot"),
