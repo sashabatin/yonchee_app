@@ -12,3 +12,5 @@ venv/
 # Local-only notes / working context (never commit)
 *.local.md
 HANDOFF.md
+# Browser automation artifacts (page snapshots can contain private chats)
+.playwright-mcp/

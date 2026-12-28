@@ -126,6 +126,13 @@ python qa/analyze.py qa/results/run-YYYYMMDD-HHMMSS.json
 
 - `run_ocr.py` — corpus runner; imports `extract_text` from the bot.
 - `run_tts.py` — TTS voice smoke test; imports `synthesize_to_file`.
+- `ink_bench.py` — replays the "send this page to the LLM engine?" decision over
+  `corpus/images/` from cached Azure Read results; `--label`/`--compare` give a
+  before/after table for any change to the rescue triggers.
+- `test_*.py` — offline tests, no Azure calls: `test_extract_rescue.py` (rescue
+  triggers and page language), `test_segment.py` and `test_llm_ocr.py` (which
+  language switches get their own voice), `test_ink_scan.py` (the pixel scan on
+  drawn pages), `test_normalize.py` (text clean-up). Run each with `python qa/<name>.py`.
 - `generate_corpus.py` — synthetic multilingual corpus generator (Pillow).
 - `metrics.py` — CER/WER via Levenshtein (no dependencies).
 - `report.py` — results JSON → markdown.

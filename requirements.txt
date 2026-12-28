@@ -11,4 +11,5 @@ openai>=1.40,<2.0       # Azure OpenAI vision client for the LLM OCR fallback (k
 pymupdf>=1.24,<2.0      # PDF -> image rasterization for LLM OCR (replaces poppler)
 pillow>=10.0,<13        # image ink-coverage scan: detect text Azure Read silently dropped
 
-# System requirement: ffmpeg must be installed and available in PATH
+# No system packages are needed at run time: Azure Speech returns Ogg/Opus, the
+# format of Telegram voice messages, so there is no ffmpeg step.

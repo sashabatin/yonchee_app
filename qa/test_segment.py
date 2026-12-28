@@ -53,6 +53,7 @@ def _ru_fr():
 
 
 def run():
+    import app as _app
     failures = []
 
     def check(name, cond):
@@ -84,8 +85,50 @@ def run():
     res4 = _Result(content, [_Lang("ru", [(0, len(ru))]), _Lang("xx", [(len(ru), len(fr))])])
     check("unknown locale folds to None", build_language_segments(res4, "ru") is None)
 
+    # 6. Russian vs Ukrainian: the two share most of the alphabet, so a tag on a
+    #    Cyrillic line is a guess. A second voice needs letters that prove it.
+    uk = "Договір оренди житла укладено у місті Київ. Сторони погодили її умови. "
+    uk_as_ru = "Орендар зобов'язується вчасно сплачувати за житло і комунальні послуги. "
+    page = uk + uk_as_ru
+    res6 = _Result(page, [_Lang("uk", [(0, len(uk))]), _Lang("ru", [(len(uk), len(uk_as_ru))])])
+    check("uk line mis-tagged ru stays one voice", build_language_segments(res6, "uk") is None)
+
+    no_telling_letters = "Договор на 12 месяцев, оплата до 5 числа, залог 400 долларов. "
+    page = uk + no_telling_letters
+    res7 = _Result(page, [_Lang("uk", [(0, len(uk))]),
+                          _Lang("ru", [(len(uk), len(no_telling_letters))])])
+    check("ru tag without telling letters stays with the page's voice",
+          build_language_segments(res7, "uk") is None)
+
+    real_ru = "Арендатор обязуется вовремя вносить плату за жильё и коммунальные услуги. Это были его слова. "
+    page = uk + real_ru
+    res8 = _Result(page, [_Lang("uk", [(0, len(uk))]), _Lang("ru", [(len(uk), len(real_ru))])])
+    segs8 = build_language_segments(res8, "uk")
+    check("genuine uk+ru page keeps two voices",
+          segs8 is not None and [loc for loc, _ in segs8] == ["uk", "ru"])
+    check("uk+ru preserves all text", segs8 is not None and "".join(t for _, t in segs8) == page)
+
+    # 6b. Kazakh and Belarusian use both "і" and "ы": their letters must not be
+    #     read as proof of Ukrainian or Russian.
+    check("Kazakh text gives no ru/uk evidence",
+          _app._cyrillic_evidence("Қазақстан Республикасының азаматтары білім алуға құқылы.") is None)
+    check("Ukrainian text is recognized by its letters",
+          _app._cyrillic_evidence("Громадяни мають право на освіту, її гарантує держава.") == "uk")
+    check("Russian text is recognized by its letters",
+          _app._cyrillic_evidence("Граждане имеют право на образование, это гарантировано.") == "ru")
+
+    # 7. Once a page is multilingual, a third language with a few characters is
+    #    still read by the main voice instead of getting its own speaker.
+    content, ru, fr, _ = _ru_fr()
+    page = content + " Ciao!"
+    res9 = _Result(page, [_Lang("ru", [(0, len(ru))]), _Lang("fr", [(len(ru), len(fr))]),
+                          _Lang("it", [(len(content) + 1, 5)])])
+    segs9 = build_language_segments(res9, "ru")
+    check("stray third language gets no voice of its own",
+          segs9 is not None and {loc for loc, _ in segs9} == {"ru", "fr"})
+    check("stray third language text is kept", segs9 is not None and "".join(t for _, t in segs9) == page)
+
     # 5. Per-span voice blocks use the right (distinct) voice per language.
-    import app as _app
     blk_ru = _app._voice_ssml_block(ru, "ru")
     blk_fr = _app._voice_ssml_block(fr, "fr")
     check("ru voice block uses ru voice", VOICE_MAP["ru"]["voice"] in blk_ru)
