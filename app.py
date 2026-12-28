@@ -505,6 +505,11 @@ AZURE_OPENAI_API_KEY = os.environ.get("AZURE_OPENAI_API_KEY", "").strip()
 AZURE_OPENAI_DEPLOYMENT = os.environ.get("AZURE_OPENAI_DEPLOYMENT", "gpt-4.1-mini").strip()
 AZURE_OPENAI_API_VERSION = os.environ.get("AZURE_OPENAI_API_VERSION", "2024-10-21").strip()
 LLM_OCR_MAX_PDF_PAGES = int(os.environ.get("LLM_OCR_MAX_PDF_PAGES", "10"))
+# Output cap for the LLM transcription. A dense page is under 2500 tokens; a flat
+# 8000 let a runaway answer (the model repeating itself) hold a request for a
+# minute, and was too little for a 10-page PDF.
+LLM_OCR_MAX_TOKENS_PER_PAGE = 3000
+LLM_OCR_MAX_TOKENS = 16000
 SUPPORT_PAYMENT_MODE = os.environ.get("SUPPORT_PAYMENT_MODE", "admin_stub").strip().lower()  # instant | admin_stub
 
 
@@ -1472,10 +1477,17 @@ def run_llm_ocr(file_path, file_type, locale2):
             model=AZURE_OPENAI_DEPLOYMENT,
             messages=[{"role": "user", "content": content}],
             temperature=0,
-            max_tokens=8000,
+            max_tokens=min(LLM_OCR_MAX_TOKENS, LLM_OCR_MAX_TOKENS_PER_PAGE * max(1, len(images))),
             response_format={"type": "json_object"},
         )
-        segs = _parse_llm_segments(resp.choices[0].message.content or "")
+        choice = resp.choices[0]
+        segs = _parse_llm_segments(choice.message.content or "")
+        if not segs or choice.finish_reason != "stop":
+            # "length" = the answer hit the cap: a runaway or an over-long page.
+            # The JSON is cut short and does not parse, so nothing is returned.
+            logger.warning(f"LLM OCR gave no usable text: finish_reason={choice.finish_reason} "
+                           f"completion_tokens={getattr(resp.usage, 'completion_tokens', None)} "
+                           f"segments={len(segs)}")
         return "\n\n".join(t for _, t in segs), segs
     except Exception as ex:
         logger.error(f"LLM OCR failed: {ex!r}")
@@ -1894,7 +1906,11 @@ def extract_text(file_path: str, file_type: str, pinned_lang: str = None) -> Ocr
                                  rescued_segments, reason)
             if text.strip():
                 reason += "_rejected"
-        if not normalized_text.strip():
+        # Nothing to read: Azure found no text, or it misread another alphabet
+        # from start to end and the LLM could not help. Reading that aloud gave a
+        # minute and a half of noise in a Thai voice (dev, 2026-12-28); "no text
+        # found" is the honest answer.
+        if not normalized_text.strip() or reason == "page_script_mismatch":
             return OcrResult("", ocr_pages, None, 0.0, 0.0, None, False, None, reason)
 
     return OcrResult(normalized_text, ocr_pages, locale2, conf, coverage,
@@ -1948,9 +1964,9 @@ def _rescue_reason(file_path, file_type, result, normalized_text, locale2, segme
     the page, or None when the result stands. Cheapest signals first:
 
     - no_text / no_voice: it found nothing, or not a language we have a voice for;
-    - script_mismatch: it tagged the page or a span as a distinct-alphabet language
-      whose own script isn't actually there (a Georgian page tagged Thai, or
-      Thai+English+Indonesian);
+    - page_script_mismatch / script_mismatch: it tagged the page, or a span of it,
+      as a distinct-alphabet language whose own script isn't actually there (a
+      Georgian page tagged Thai, or Thai+English+Indonesian);
     - hidden_script: a chunk of the text is in a distinct script it never tagged;
     - unread_ink: the worst case, visible only in the pixels. Azure can silently
       DROP text in a script it can't read when the page also has a readable
@@ -1970,7 +1986,7 @@ def _rescue_reason(file_path, file_type, result, normalized_text, locale2, segme
     # (seen on dev, 2026-12-28: the same page that came back split into several
     # languages as a PNG got one tag after Telegram's JPEG compression).
     if not _segment_script_matches(locale2, normalized_text):
-        return "script_mismatch"
+        return "page_script_mismatch"
     if segments and any(not _segment_script_matches(loc, text) for loc, text in segments):
         return "script_mismatch"
     if _has_hidden_distinct_script(normalized_text, locale2):

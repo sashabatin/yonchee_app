@@ -30,7 +30,7 @@ custom dimensions:
 | `duration_ms`   | processing time (OCR+TTS+upload), excludes cold start          |
 | `cost_credits`  | estimated credits spent for this request (1..N)                |
 | `ocr_engine`    | `read` (Azure Read) or `llm` (the vision fallback) produced the text |
-| `rescue_reason` | why the LLM was asked: `no_text` / `no_voice` / `script_mismatch` / `hidden_script` / `unread_ink`; `unread_ink_rejected` = asked, its text was not used |
+| `rescue_reason` | why the LLM was asked: `no_text` / `no_voice` / `page_script_mismatch` / `script_mismatch` / `hidden_script` / `unread_ink`; `unread_ink_rejected` = asked, its text was not used |
 | `voices`        | how many TTS voices read the page (1 unless multilingual)      |
 | `queue_ms`      | wait between the user sending the file and processing start (cold start, or an earlier update still in work) |
 | `media_group`   | `True` when the photo came in an album                         |

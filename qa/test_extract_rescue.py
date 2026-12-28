@@ -317,7 +317,21 @@ def run():
 
     check("a page tagged Thai without Thai letters triggers the rescue",
           result13.used_fallback is True and result13.locale2 == "ka"
-          and result13.rescue_reason == "script_mismatch")
+          and result13.rescue_reason == "page_script_mismatch")
+
+    # ...and when the LLM can't read it either (it ran away to the token cap on
+    # dev), the bot must not read Azure's misreading aloud in a Thai voice:
+    # no text is the honest result.
+    with patch.object(app.doc_client, "begin_analyze_document",
+                       return_value=_Poller(one_wrong_tag)), \
+         patch.object(app, "run_llm_ocr", return_value=("", [])), \
+         patch.object(app, "_unread_ink_fraction", return_value=0.0), \
+         patch.object(app, "OCR_FALLBACK", "llm"), \
+         patch.object(app, "_azure_openai_configured", return_value=True):
+        result13b = app.extract_text(fake_path, "image")
+
+    check("wrong-alphabet page the LLM can't read gives no text, not garbage",
+          result13b.text == "" and result13b.rescue_reason == "page_script_mismatch")
 
     # A real Thai page is not touched.
     thai = "ภาษาไทยเป็นภาษาราชการของประเทศไทย " * 3
