@@ -126,6 +126,13 @@ python qa/bench_score.py stability               # the same page asked several t
 These calls are paid. Claude spend is counted from each response and a run stops
 before `CLAUDE_CAP_USD`; answers are cached, so repeating a run is free.
 
+Engines: `read` (Azure Read), `haiku`, `haiku_think`, `haiku_high`, `sonnet`, `opus`
+(Claude), `bot` (the bot's own fallback reader, as deployed), and the Azure OpenAI
+ones in `AZURE_GPT`: `gpt` (gpt-4.1-mini, the old fallback) and deployments made
+for a comparison (`gpt41`, `gpt5mini`, `luna`, `terra`, each also with low
+reasoning). Those extra deployments were deleted after the comparison of
+2026-12-29; to run them again, create a deployment and put its name in `AZURE_GPT`.
+
 A real page has no exact reference text. `refs` drafts one from the engines:
 where they agree the text is taken as is, and every place where they differ is
 listed in `results/m1/refs/<page>.open.txt` with a crop of that line in

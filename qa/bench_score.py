@@ -35,8 +35,10 @@ SHEETS_DIR = REFS_DIR / "sheets"
 LOCAL_REF_DIR = CORPUS / "expected.local"
 READ_CACHE = QA_DIR / "results" / "read_cache"
 
-FAMILY = {"read": "azure", "gpt": "openai", "haiku": "anthropic", "sonnet": "anthropic",
-          "opus": "anthropic", "bot": "anthropic"}
+from bench_engines import AZURE_GPT, CLAUDE, PRICES  # noqa: E402
+
+FAMILY = {"read": "azure", "bot": "anthropic", **{e: "openai" for e in AZURE_GPT},
+          **{e: "anthropic" for e in CLAUDE}}
 # An engine whose word order is this far from the pivot's (a page read column by
 # column the other way) cannot vote on single words.
 MIN_VOTER_SIMILARITY = 0.6
@@ -470,7 +472,10 @@ def cmd_score(args):
                      usable=bool(r["text"].strip()),
                      clean_finish=r.get("finish") in ("ok", "stop", "end_turn"),
                      seconds=r.get("seconds") or read_seconds.get((CORPUS / doc["file"]).name),
-                     cost=r.get("cost_usd") or 0.0,
+                     cost=((r["tokens_in"] * PRICES[e][0] + r["tokens_out"] * PRICES[e][1]) / 1e6
+                           if e in PRICES and r.get("tokens_in") is not None
+                           else r.get("cost_usd") or 0.0),
+                     tokens_out=r.get("tokens_out"),
                      pages=r.get("pages") or 1)
             rows.append(s)
     (OUT_DIR / "scores.json").write_text(json.dumps(rows, ensure_ascii=False, indent=1),

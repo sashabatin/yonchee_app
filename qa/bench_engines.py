@@ -17,8 +17,8 @@ in qa/results/m1/ledger.json, and a run stops before CLAUDE_CAP_USD. Answers
 are cached under qa/results/m1/raw/, so a second run of the same page is free.
 Scores are computed by bench_score.py.
 
-gpt-4.1-mini is reached with the `az login` token (no key on disk); set
-AZURE_OPENAI_ENDPOINT for that engine. Claude needs ANTHROPIC_API_KEY in .env.
+The Azure OpenAI engines are reached with the `az login` token (no key on
+disk); set AZURE_OPENAI_ENDPOINT for them. Claude needs ANTHROPIC_API_KEY in .env.
 """
 import argparse
 import base64
@@ -51,10 +51,10 @@ sys.path.insert(0, str(QA_DIR))
 # The whole measurement may spend this much on the Claude API, no more.
 CLAUDE_CAP_USD = 2.40
 
-# USD per million tokens (input, output). Claude: list prices of 2026-12.
-# gpt-4.1-mini: Azure list price; a regional deployment can cost about 10% more.
-PRICES = {"haiku": (0.10, 0.50), "sonnet": (2.00, 10.00), "opus": (4.00, 20.00),
-          "gpt": (0.40, 1.60)}
+# USD per million tokens (input, output). Claude: list prices of 2026-12. The
+# Azure OpenAI prices are in AZURE_GPT below.
+PRICES = {"haiku": (0.10, 0.50), "haiku_think": (0.10, 0.50), "haiku_high": (0.10, 0.50),
+          "sonnet": (2.00, 10.00), "opus": (4.00, 20.00)}
 READ_USD_PER_PAGE = 0.0015
 
 # Reading a page aloud needs no reasoning, so every model runs with as little
@@ -64,24 +64,52 @@ READ_USD_PER_PAGE = 0.0015
 CLAUDE = {
     "haiku": {"model": "claude-haiku-5-5", "thinking": {"type": "disabled"},
               "effort": None, "room": 0},
+    # Does letting the cheap model think buy the accuracy of the dear one?
+    "haiku_think": {"model": "claude-haiku-5-5", "thinking": {"type": "adaptive"},
+                    "effort": "medium", "room": 3000},
+    "haiku_high": {"model": "claude-haiku-5-5", "thinking": {"type": "adaptive"},
+                   "effort": "high", "room": 6000},
     "sonnet": {"model": "claude-sonnet-5-6", "thinking": {"type": "adaptive"},
                "effort": "low", "room": 3000},
     "opus": {"model": "claude-opus-5-6", "thinking": {"type": "adaptive"},
              "effort": "low", "room": 3000},
 }
+
+# Azure OpenAI engines. "gpt" (gpt-4.1-mini) was the bot's fallback until
+# 2026-12-29 and is the baseline. The others are deployments made for a
+# comparison; their names are whatever `--deployment-name` they were given.
+# price: USD per million tokens (input, output), Azure retail price list for
+#   swedencentral on 2026-12-29: regional for "gpt", EU data zone for the rest.
+# effort: reasoning_effort for the GPT-5 family (the least each model accepts,
+#   and "low" as a second try); None = a model without reasoning.
+# wait: seconds between calls. The "gpt" deployment has 20 000 tokens a minute
+#   and the live bot shares it; one page is counted as about 4 500 (image + the
+#   answer cap), so one call every 20 s leaves the bot room for its own call.
+GPT_ENDPOINT = os.environ.get("AZURE_OPENAI_ENDPOINT", "").strip()
+GPT_API_VERSION = "2025-04-01-preview"
+AZURE_GPT = {
+    "gpt": {"deployment": os.environ.get("AZURE_OPENAI_DEPLOYMENT", "gpt-4.1-mini"),
+            "effort": None, "price": (0.484, 1.936), "wait": 20},
+    "gpt41": {"deployment": "bench-gpt-4.1", "effort": None, "price": (2.20, 8.80), "wait": 12},
+    "gpt5mini": {"deployment": "bench-gpt-5-mini", "effort": "minimal",
+                 "price": (0.275, 2.20), "wait": 12},
+    "gpt5mini_low": {"deployment": "bench-gpt-5-mini", "effort": "low",
+                     "price": (0.275, 2.20), "wait": 12},
+    "luna": {"deployment": "bench-gpt-5.6-luna", "effort": "none",
+             "price": (0.22, 1.32), "wait": 12},
+    "luna_low": {"deployment": "bench-gpt-5.6-luna", "effort": "low",
+                 "price": (0.22, 1.32), "wait": 12},
+    "terra": {"deployment": "bench-gpt-5.6-terra", "effort": "none",
+              "price": (2.20, 13.20), "wait": 12},
+    "terra_low": {"deployment": "bench-gpt-5.6-terra", "effort": "low",
+                  "price": (2.20, 13.20), "wait": 12},
+}
+PRICES.update({key: cfg["price"] for key, cfg in AZURE_GPT.items()})
+
 # "bot" is the bot's own fallback reader, run_llm_ocr, exactly as it runs in
 # production (model, request shape, image preparation). The spending cap does not
 # count it: run it on a handful of pages.
-ENGINES = ["read", "gpt"] + list(CLAUDE) + ["bot"]
-
-# gpt-4.1-mini was the bot's fallback until 2026-12-29; it stays here as a baseline.
-GPT_ENDPOINT = os.environ.get("AZURE_OPENAI_ENDPOINT", "").strip()
-GPT_DEPLOYMENT = os.environ.get("AZURE_OPENAI_DEPLOYMENT", "gpt-4.1-mini")
-GPT_API_VERSION = "2024-10-21"
-# The deployment has 20 000 tokens a minute and the live bot shares it. One page
-# is counted as about 4 500 (image + the answer cap), so one call every 20 s
-# leaves the bot room for its own fallback call.
-GPT_MIN_INTERVAL_S = 20
+ENGINES = ["read"] + list(AZURE_GPT) + list(CLAUDE) + ["bot"]
 
 # Pages Azure Read cannot read in full (Georgian, Armenian): the fallback's job.
 FALLBACK_REAL = {"ka1", "am1", "en-ge1"}
@@ -250,11 +278,12 @@ def run_read(app, path):
 _clients = {}
 
 
-def run_gpt(app, path):
+def run_gpt(app, path, key):
     from openai import AzureOpenAI
+    cfg = AZURE_GPT[key]
     if "gpt" not in _clients:
         if not GPT_ENDPOINT:
-            sys.exit("Set AZURE_OPENAI_ENDPOINT to run the gpt engine.")
+            sys.exit("Set AZURE_OPENAI_ENDPOINT to run an Azure OpenAI engine.")
         from azure.identity import AzureCliCredential, get_bearer_token_provider
         token = get_bearer_token_provider(AzureCliCredential(),
                                           "https://cognitiveservices.azure.com/.default")
@@ -267,20 +296,25 @@ def run_gpt(app, path):
     for img, mime in images:
         b64 = base64.b64encode(img).decode("ascii")
         content.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}})
+    cap = min(16000, app.LLM_OCR_MAX_TOKENS_PER_PAGE * len(images))
+    request = dict(model=cfg["deployment"], messages=[{"role": "user", "content": content}],
+                   response_format={"type": "json_object"})
+    if cfg["effort"] is None:
+        request.update(temperature=0, max_tokens=cap)
+    else:
+        # The GPT-5 family takes no temperature; reasoning counts toward the cap.
+        room = 0 if cfg["effort"] in ("none", "minimal") else 3000
+        request.update(reasoning_effort=cfg["effort"], max_completion_tokens=cap + room)
     t0 = time.monotonic()
-    resp = _clients["gpt"].chat.completions.create(
-        model=GPT_DEPLOYMENT,
-        messages=[{"role": "user", "content": content}],
-        temperature=0,
-        max_tokens=min(16000, app.LLM_OCR_MAX_TOKENS_PER_PAGE * len(images)),
-        response_format={"type": "json_object"},
-    )
+    resp = _clients["gpt"].chat.completions.create(**request)
     seconds = time.monotonic() - t0
     choice = resp.choices[0]
     out = _answer(app, choice.message.content or "", choice.finish_reason, "stop")
     tin, tout = resp.usage.prompt_tokens, resp.usage.completion_tokens
-    pin, pout = PRICES["gpt"]
+    details = getattr(resp.usage, "completion_tokens_details", None)
+    pin, pout = cfg["price"]
     out.update(seconds=seconds, pages=len(images), tokens_in=tin, tokens_out=tout,
+               tokens_reasoning=getattr(details, "reasoning_tokens", None),
                cost_usd=(tin * pin + tout * pout) / 1e6, model=resp.model)
     return out
 
@@ -362,12 +396,12 @@ def run(engines, docs, reps):
                 try:
                     if engine == "read":
                         out = run_read(app, path)
-                    elif engine == "gpt":
-                        wait = GPT_MIN_INTERVAL_S - (time.monotonic() - last_gpt)
+                    elif engine in AZURE_GPT:
+                        wait = AZURE_GPT[engine]["wait"] - (time.monotonic() - last_gpt)
                         if wait > 0:
                             time.sleep(wait)
                         last_gpt = time.monotonic()
-                        out = run_gpt(app, path)
+                        out = run_gpt(app, path, engine)
                     elif engine == "bot":
                         out = run_bot(app, path)
                     else:
