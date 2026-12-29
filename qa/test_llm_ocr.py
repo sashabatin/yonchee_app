@@ -107,12 +107,16 @@ def run():
     check("tiff is not a type the model takes", _img_mime(b"II*\x00\x08\x00\x00\x00") is None)
 
     # _image_for_llm: what the vision model is sent
-    def encoded(fmt, size=(400, 300)):
-        from PIL import Image
-        img = Image.effect_noise(size, 20).convert("RGB")
+    from PIL import Image
+
+    def encoded(fmt, size=(400, 300), img=None, **save):
+        img = img or Image.effect_noise(size, 20).convert("RGB")
         buf = io.BytesIO()
-        img.save(buf, fmt)
+        img.save(buf, fmt, **save)
         return buf.getvalue()
+
+    def opened(data):
+        return Image.open(io.BytesIO(data))
 
     png = encoded("PNG")
     check("a small png goes as it is", app._image_for_llm(png) == (png, "image/png"))
@@ -123,14 +127,30 @@ def run():
         data, mime = app._image_for_llm(big)
     check("an oversized image is shrunk under the limit",
           len(big) > 300_000 and mime == "image/jpeg" and len(data) <= 300_000)
+    data, mime = app._image_for_llm(encoded("PNG", img=Image.new("RGB", (200, 9000), "white")))
+    check("an image too long for the API is shrunk",
+          mime == "image/jpeg" and max(opened(data).size) <= 3000)
+    exif = Image.Exif()
+    exif[0x0112] = 6                      # "turn me a quarter clockwise to see me upright"
+    sideways = encoded("JPEG", (400, 300), exif=exif)
+    data, mime = app._image_for_llm(sideways)
+    check("a photo that only its EXIF tag turns upright is sent upright",
+          data != sideways and opened(data).size == (300, 400))
+    clear = Image.new("RGBA", (60, 40), (0, 0, 0, 0))
+    clear.putpixel((5, 5), (0, 0, 0, 255))
+    flat = app._flatten_image(clear)
+    check("transparency becomes white paper, the ink stays black",
+          flat.getpixel((30, 20)) == (255, 255, 255) and flat.getpixel((5, 5)) == (0, 0, 0))
+    grey = app._flatten_image(Image.new("I;16", (20, 20), 128 * 256))
+    check("a 16-bit grey is scaled down, not clipped to white", grey.getpixel((3, 3)) == (128, 128, 128))
 
     # run_llm_ocr against a stand-in for the Claude client (no network)
     answer = '{"segments":[{"lang":"ka","text":"გამარჯობა"},{"lang":"en","text":"Hello"}]}'
 
-    def message(text, stop_reason="end_turn"):
+    def message(*texts, stop_reason="end_turn"):
         return SimpleNamespace(
             content=[SimpleNamespace(type="thinking", thinking="")] +
-                    ([SimpleNamespace(type="text", text=text)] if text else []),
+                    [SimpleNamespace(type="text", text=t) for t in texts if t],
             stop_reason=stop_reason, model="claude-sonnet-5-6",
             usage=SimpleNamespace(input_tokens=900, output_tokens=40))
 
@@ -149,12 +169,14 @@ def run():
         def get_final_message(self):
             return self.result
 
-    def client_with(beta_result, plain_result=None):
-        calls = []
+    def client_with(beta_results, plain_result=None):
+        """A client whose calls with the refusal fallback answer `beta_results`
+        in turn, and whose plain calls answer `plain_result`."""
+        calls, queue = [], list(beta_results)
 
         def beta_stream(**kw):
             calls.append(("beta", kw))
-            return Stream(beta_result)
+            return Stream(queue.pop(0))
 
         def plain_stream(**kw):
             calls.append(("plain", kw))
@@ -167,15 +189,25 @@ def run():
 
     import anthropic
     import httpx
+
+    def ocr(client, path, pages=None):
+        with patch.object(app, "ANTHROPIC_API_KEY", "test-key"), \
+             patch.object(anthropic, "Anthropic", return_value=client):
+            if pages is None:
+                return app.run_llm_ocr(path, "image", None)
+            with patch.object(app, "_llm_pages", return_value=pages):
+                return app.run_llm_ocr(path, "pdf", None)
+
+    def images_in(call):
+        return sum(1 for b in call[1]["messages"][0]["content"] if b["type"] == "image")
+
     with tempfile.TemporaryDirectory() as tmp:
         page = os.path.join(tmp, "page.png")
         with open(page, "wb") as f:
             f.write(png)
 
-        client, calls = client_with(message(answer))
-        with patch.object(app, "ANTHROPIC_API_KEY", "test-key"), \
-             patch.object(anthropic, "Anthropic", return_value=client):
-            text, segs = app.run_llm_ocr(page, "image", None)
+        client, calls = client_with([message(answer)])
+        text, segs = ocr(client, page)
         kw = calls[0][1] if calls else {}
         blocks = (kw.get("messages") or [{}])[0].get("content") or []
         check("claude answer -> text and segments",
@@ -183,46 +215,73 @@ def run():
         check("one request, with the refusal fallback on",
               [c[0] for c in calls] == ["beta"] and kw.get("fallbacks") == "default"
               and kw.get("betas") == [app.LLM_OCR_FALLBACK_BETA])
-        check("sonnet 5.6, least thinking, capped answer",
-              kw.get("model") == "claude-sonnet-5-6"
-              and kw.get("output_config") == {"effort": "low"}
+        config = kw.get("output_config") or {}
+        check("sonnet 5.6, least thinking, capped answer, answer held to the JSON schema",
+              kw.get("model") == "claude-sonnet-5-6" and config.get("effort") == "low"
+              and (config.get("format") or {}).get("type") == "json_schema"
               and kw.get("max_tokens") == 3000 + app.LLM_OCR_THINKING_ROOM)
         check("the page image comes before the prompt",
               [b.get("type") for b in blocks] == ["image", "text"]
               and blocks[0]["source"]["media_type"] == "image/png"
               and blocks[1]["text"] == app.LLM_OCR_PROMPT)
 
-        client, calls = client_with(message("", stop_reason="refusal"))
-        with patch.object(app, "ANTHROPIC_API_KEY", "test-key"), \
-             patch.object(anthropic, "Anthropic", return_value=client):
-            check("a refusal gives no text", app.run_llm_ocr(page, "image", None) == ("", []))
+        client, calls = client_with([message(stop_reason="refusal")])
+        check("a refusal gives no text", ocr(client, page) == ("", []))
 
-        cut = answer[:30]
-        client, calls = client_with(message(cut, stop_reason="max_tokens"))
-        with patch.object(app, "ANTHROPIC_API_KEY", "test-key"), \
-             patch.object(anthropic, "Anthropic", return_value=client):
-            check("an answer cut at the cap gives no text",
-                  app.run_llm_ocr(page, "image", None) == ("", []))
+        client, calls = client_with([message(answer[:30], stop_reason="max_tokens")])
+        check("an answer cut at the cap gives no text", ocr(client, page) == ("", []))
+
+        client, calls = client_with([message(answer, stop_reason="max_tokens")])
+        check("...even when the cut answer happens to parse", ocr(client, page) == ("", []))
+
+        client, calls = client_with([message('{"segments":[{"lang":"ka","text":"გამ', answer)])
+        check("after a refusal fallback the last answer is the one used",
+              ocr(client, page)[0] == "გამარჯობა\n\nHello")
+
+        client, calls = client_with([message(stop_reason="schema_enforcement_failed"),
+                                     message(answer)])
+        check("an answer that missed the schema is asked for once more",
+              ocr(client, page)[0] == "გამარჯობა\n\nHello" and len(calls) == 2)
+        client, calls = client_with([message(stop_reason="schema_enforcement_failed")] * 2)
+        check("...and only once", ocr(client, page) == ("", []) and len(calls) == 2)
 
         rejected = anthropic.BadRequestError(
             "unknown beta", body=None,
             response=httpx.Response(400, request=httpx.Request("POST", "https://api.anthropic.com")))
-        client, calls = client_with(rejected, message(answer))
-        with patch.object(app, "ANTHROPIC_API_KEY", "test-key"), \
-             patch.object(anthropic, "Anthropic", return_value=client):
-            text, segs = app.run_llm_ocr(page, "image", None)
+        client, calls = client_with([rejected], message(answer))
+        text, segs = ocr(client, page)
         check("a rejected beta is retried once without it",
               [c[0] for c in calls] == ["beta", "plain"] and text == "გამარჯობა\n\nHello"
               and "fallbacks" not in calls[1][1])
 
-        client, calls = client_with(RuntimeError("network down"))
-        with patch.object(app, "ANTHROPIC_API_KEY", "test-key"), \
-             patch.object(anthropic, "Anthropic", return_value=client):
-            check("a failed call gives ('', None)", app.run_llm_ocr(page, "image", None) == ("", None))
+        client, calls = client_with([RuntimeError("network down")])
+        check("a failed call gives ('', None)", ocr(client, page) == ("", None))
 
         with patch.object(app, "ANTHROPIC_API_KEY", ""), \
              patch.object(anthropic, "Anthropic", side_effect=AssertionError("no client")):
             check("no key -> no call", app.run_llm_ocr(page, "image", None) == ("", None))
+
+        # a long document goes a few pages at a call
+        second = '{"segments":[{"lang":"ka","text":"მეორე"}]}'
+        client, calls = client_with([message(answer), message(second)])
+        text, segs = ocr(client, page, pages=[png] * 7)
+        check("7 pages -> two calls of 5 and 2, texts joined in order",
+              [images_in(c) for c in calls] == [5, 2] and text == "გამარჯობა\n\nHello\n\nმეორე"
+              and [c[1]["max_tokens"] for c in calls]
+              == [5 * 3000 + app.LLM_OCR_THINKING_ROOM, 2 * 3000 + app.LLM_OCR_THINKING_ROOM])
+        client, calls = client_with([message(answer), message(stop_reason="refusal")])
+        check("a document with one unreadable part gives no text, not half of it",
+              ocr(client, page, pages=[png] * 7) == ("", []))
+
+        # a TIFF with several pages is read page by page
+        tiff = os.path.join(tmp, "scan.tiff")
+        frames = [Image.new("RGB", (120, 80), c) for c in ("white", "grey", "black")]
+        frames[0].save(tiff, save_all=True, append_images=frames[1:])
+        pages = app._llm_pages(tiff, "image")
+        check("a 3-page tiff -> 3 page images",
+              len(pages) == 3 and all(app._img_mime(p) == "image/png" for p in pages)
+              and opened(pages[2]).getpixel((5, 5)) == (0, 0, 0))
+        check("a png is one page, untouched", app._llm_pages(page, "image") == [png])
 
     print()
     if failures:

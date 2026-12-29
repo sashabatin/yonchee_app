@@ -69,7 +69,10 @@ CLAUDE = {
     "opus": {"model": "claude-opus-5-6", "thinking": {"type": "adaptive"},
              "effort": "low", "room": 3000},
 }
-ENGINES = ["read", "gpt"] + list(CLAUDE)
+# "bot" is the bot's own fallback reader, run_llm_ocr, exactly as it runs in
+# production (model, request shape, image preparation). The spending cap does not
+# count it: run it on a handful of pages.
+ENGINES = ["read", "gpt"] + list(CLAUDE) + ["bot"]
 
 # gpt-4.1-mini was the bot's fallback until 2026-12-29; it stays here as a baseline.
 GPT_ENDPOINT = os.environ.get("AZURE_OPENAI_ENDPOINT", "").strip()
@@ -269,7 +272,7 @@ def run_gpt(app, path):
         model=GPT_DEPLOYMENT,
         messages=[{"role": "user", "content": content}],
         temperature=0,
-        max_tokens=min(app.LLM_OCR_MAX_TOKENS, app.LLM_OCR_MAX_TOKENS_PER_PAGE * len(images)),
+        max_tokens=min(16000, app.LLM_OCR_MAX_TOKENS_PER_PAGE * len(images)),
         response_format={"type": "json_object"},
     )
     seconds = time.monotonic() - t0
@@ -329,6 +332,14 @@ def run_claude(app, path, key):
     return out
 
 
+def run_bot(app, path):
+    t0 = time.monotonic()
+    raw, segs = app.run_llm_ocr(str(path), "pdf" if path.suffix.lower() == ".pdf" else "image", None)
+    return {"text": app.normalize_ocr_text(raw or ""), "segments": segs, "finish": "ok",
+            "usable": bool(segs), "seconds": time.monotonic() - t0, "pages": 1,
+            "cost_usd": 0.0, "model": app.LLM_OCR_MODEL}
+
+
 def raw_path(engine, doc_id, rep):
     return RAW_DIR / engine / f"{doc_id}.r{rep}.json"
 
@@ -357,6 +368,8 @@ def run(engines, docs, reps):
                             time.sleep(wait)
                         last_gpt = time.monotonic()
                         out = run_gpt(app, path)
+                    elif engine == "bot":
+                        out = run_bot(app, path)
                     else:
                         out = run_claude(app, path, engine)
                 except RuntimeError as ex:        # the spending cap

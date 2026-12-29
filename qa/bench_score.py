@@ -36,7 +36,7 @@ LOCAL_REF_DIR = CORPUS / "expected.local"
 READ_CACHE = QA_DIR / "results" / "read_cache"
 
 FAMILY = {"read": "azure", "gpt": "openai", "haiku": "anthropic", "sonnet": "anthropic",
-          "opus": "anthropic"}
+          "opus": "anthropic", "bot": "anthropic"}
 # An engine whose word order is this far from the pivot's (a page read column by
 # column the other way) cannot vote on single words.
 MIN_VOTER_SIMILARITY = 0.6

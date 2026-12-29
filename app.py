@@ -512,15 +512,18 @@ LLM_OCR_MAX_PDF_PAGES = int(os.environ.get("LLM_OCR_MAX_PDF_PAGES", "10"))
 # The cap is there so that a runaway answer (a model repeating itself) cannot
 # hold a request for minutes.
 LLM_OCR_MAX_TOKENS_PER_PAGE = 3000
-LLM_OCR_MAX_TOKENS = 16000
 # The model always thinks before it answers, and thinking counts toward the cap.
 LLM_OCR_THINKING_ROOM = 3000
+# A long PDF is read a few pages at a call, so that every page keeps its full
+# share of the cap and one bad answer does not cost the whole document.
+LLM_OCR_PAGES_PER_CALL = 5
 # If the model declines a page for safety reasons, the API re-runs the request
 # on another Claude model inside the same call (a beta feature, hence the name).
 LLM_OCR_FALLBACK_BETA = "server-side-fallback-2026-07-01"
 # The API takes at most 5 MB an image and 32 MB a request, both counted after
 # base64 encoding, which adds a third. 2 MB an image keeps a 10-page PDF inside.
 LLM_IMAGE_MAX_BYTES = 2_000_000
+LLM_IMAGE_MAX_SIDE = 8000   # the API rejects an image longer than this on a side
 SUPPORT_PAYMENT_MODE = os.environ.get("SUPPORT_PAYMENT_MODE", "admin_stub").strip().lower()  # instant | admin_stub
 
 
@@ -1252,18 +1255,35 @@ def _img_mime(data: bytes):
     return None
 
 
+def _flatten_image(img):
+    """An 8-bit RGB copy of a Pillow image: transparency goes onto white (a
+    plain convert turns it black, and black text with it), 16-bit greys are
+    scaled down (a plain convert clips them to white)."""
+    from PIL import Image
+    if img.mode.startswith("I"):
+        img = img.point(lambda p: p * (1 / 256)).convert("L")
+    if img.mode in ("RGBA", "LA", "PA") or (img.mode == "P" and "transparency" in img.info):
+        img = img.convert("RGBA")
+        page = Image.new("RGB", img.size, (255, 255, 255))
+        page.paste(img, mask=img.getchannel("A"))
+        return page
+    return img.convert("RGB")
+
+
 def _image_for_llm(data: bytes):
-    """(bytes, mime) the vision model accepts. A file that is already a JPEG,
-    PNG, WebP or GIF within the size limit goes as it is; a TIFF or BMP, or a
-    file that is too large, is turned upright and re-encoded as JPEG, a fifth
-    smaller at each step until it fits (or is down to 800 px, where a page
-    stops being readable anyway)."""
-    mime = _img_mime(data)
-    if mime and len(data) <= LLM_IMAGE_MAX_BYTES:
-        return data, mime
+    """(bytes, mime) the vision model accepts. A JPEG, PNG, WebP or GIF that is
+    upright and within the size limits goes as it is. Anything else (a TIFF or
+    BMP, a photo that only its EXIF tag turns upright, a file too large) is
+    turned upright and re-encoded as JPEG, a fifth smaller at each step until
+    it fits (or is down to 800 px, where a page stops being readable anyway)."""
     import io
     from PIL import Image, ImageOps
-    img = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("RGB")
+    mime = _img_mime(data)
+    img = Image.open(io.BytesIO(data))
+    if (mime and len(data) <= LLM_IMAGE_MAX_BYTES and max(img.size) <= LLM_IMAGE_MAX_SIDE
+            and img.getexif().get(0x0112, 1) == 1):
+        return data, mime
+    img = _flatten_image(ImageOps.exif_transpose(img))
     side, quality = 3000, 90
     while True:
         img.thumbnail((side, side))
@@ -1272,6 +1292,30 @@ def _image_for_llm(data: bytes):
         if buf.tell() <= LLM_IMAGE_MAX_BYTES or side <= 800:
             return buf.getvalue(), "image/jpeg"
         side, quality = int(side * 0.8), max(70, quality - 5)
+
+
+def _llm_pages(file_path, file_type):
+    """The page images (bytes) of a file for the vision model, at most
+    LLM_OCR_MAX_PDF_PAGES of them. A TIFF can hold several pages."""
+    if file_type == "pdf":
+        return _pdf_to_png_bytes(file_path, LLM_OCR_MAX_PDF_PAGES)
+    with open(file_path, "rb") as f:
+        data = f.read()
+    if _img_mime(data):
+        return [data]
+    import io
+    from PIL import Image
+    img = Image.open(io.BytesIO(data))
+    frames = getattr(img, "n_frames", 1)
+    if frames <= 1:
+        return [data]
+    pages = []
+    for i in range(min(frames, LLM_OCR_MAX_PDF_PAGES)):
+        img.seek(i)
+        buf = io.BytesIO()
+        _flatten_image(img.copy()).save(buf, "PNG")
+        pages.append(buf.getvalue())
+    return pages
 
 
 def _pdf_to_png_bytes(file_path, max_pages):
@@ -1493,7 +1537,7 @@ def _parse_llm_segments(raw):
     if i == -1 or j == -1 or j < i:
         return []
     try:
-        data = json.loads(s[i:j + 1])
+        data = json.loads(s[i:j + 1], strict=False)   # a raw line break inside a text is fine
     except Exception:
         return []
     segs = []
@@ -1503,6 +1547,20 @@ def _parse_llm_segments(raw):
         if loc and isinstance(txt, str) and txt.strip():
             segs.append((loc, txt))
     return segs
+
+
+# The answer must be this JSON and nothing else: the API holds the model to it,
+# so an unescaped quote in a company name cannot make a paid answer unreadable.
+LLM_OCR_SCHEMA = {
+    "type": "object",
+    "properties": {"segments": {"type": "array", "items": {
+        "type": "object",
+        "properties": {"lang": {"type": "string"}, "text": {"type": "string"}},
+        "required": ["lang", "text"],
+        "additionalProperties": False}}},
+    "required": ["segments"],
+    "additionalProperties": False,
+}
 
 
 def _llm_ocr_request(pages):
@@ -1517,13 +1575,52 @@ def _llm_ocr_request(pages):
     content.append({"type": "text", "text": LLM_OCR_PROMPT})
     return dict(
         model=LLM_OCR_MODEL,
-        max_tokens=(min(LLM_OCR_MAX_TOKENS, LLM_OCR_MAX_TOKENS_PER_PAGE * max(1, len(pages)))
-                    + LLM_OCR_THINKING_ROOM),
+        max_tokens=LLM_OCR_MAX_TOKENS_PER_PAGE * max(1, len(pages)) + LLM_OCR_THINKING_ROOM,
         # Reading a page aloud needs no reasoning: the least thinking the model allows.
         thinking={"type": "adaptive"},
-        output_config={"effort": "low"},
+        output_config={"effort": "low",
+                       "format": {"type": "json_schema", "schema": LLM_OCR_SCHEMA}},
         messages=[{"role": "user", "content": content}],
     )
+
+
+def _llm_ocr_call(client, pages):
+    """One Claude call for a few page images. Returns [(lang, text)], empty when
+    the answer cannot be used."""
+    import anthropic
+    request = _llm_ocr_request(pages)
+    for attempt in (1, 2):
+        # Streamed, so a long answer does not hit an HTTP timeout.
+        try:
+            with client.beta.messages.stream(betas=[LLM_OCR_FALLBACK_BETA], fallbacks="default",
+                                             **request) as stream:
+                resp = stream.get_final_message()
+        except anthropic.BadRequestError as ex:
+            # A beta the API no longer knows answers 400. A reading without the
+            # refusal safety net is better than no reading, so ask once more
+            # without it; a request that is bad in itself fails again here.
+            logger.warning(f"LLM OCR: request with refusal fallback rejected ({ex!r}); "
+                           f"retrying without it")
+            with client.messages.stream(**request) as stream:
+                resp = stream.get_final_message()
+        logger.info(f"LLM OCR: model={resp.model} stop_reason={resp.stop_reason} "
+                    f"pages={len(pages)} input_tokens={resp.usage.input_tokens} "
+                    f"output_tokens={resp.usage.output_tokens}")
+        if resp.stop_reason == "end_turn":
+            # The last text block: after a refusal fallback the model that took
+            # over writes its own answer after the first model's unfinished one.
+            raw = next((b.text for b in reversed(resp.content) if b.type == "text"), "")
+            return _parse_llm_segments(raw)
+        # "schema_enforcement_failed": the answer did not fit the JSON; asking
+        # again can succeed. "max_tokens": the answer hit the cap (a runaway or
+        # an over-long page) and is cut short. "refusal": the model, and any
+        # fallback model, declined the page. A cut or declined answer is never
+        # used: part of a page read aloud as if it were all of it is worse than
+        # falling back to what Azure read.
+        if resp.stop_reason != "schema_enforcement_failed" or attempt == 2:
+            logger.warning(f"LLM OCR gave no usable text: stop_reason={resp.stop_reason}")
+            return []
+    return []
 
 
 def run_llm_ocr(file_path, file_type, locale2):
@@ -1536,37 +1633,16 @@ def run_llm_ocr(file_path, file_type, locale2):
         return "", None
     try:
         import anthropic
-        if file_type == "pdf":
-            pages = _pdf_to_png_bytes(file_path, LLM_OCR_MAX_PDF_PAGES)
-        else:
-            with open(file_path, "rb") as f:
-                pages = [f.read()]
-        request = _llm_ocr_request(pages)
+        pages = _llm_pages(file_path, file_type)
         client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY, timeout=120, max_retries=2)
-        # Streamed, so a long answer for a 10-page PDF does not hit an HTTP timeout.
-        try:
-            with client.beta.messages.stream(betas=[LLM_OCR_FALLBACK_BETA], fallbacks="default",
-                                             **request) as stream:
-                resp = stream.get_final_message()
-        except anthropic.BadRequestError as ex:
-            # A beta the API no longer knows answers 400. A reading without the
-            # refusal safety net is better than no reading, so ask once more
-            # without it; a request that is bad in itself fails again below.
-            logger.warning(f"LLM OCR: request with refusal fallback rejected ({ex!r}); "
-                           f"retrying without it")
-            with client.messages.stream(**request) as stream:
-                resp = stream.get_final_message()
-        segs = _parse_llm_segments("".join(b.text for b in resp.content if b.type == "text"))
-        logger.info(f"LLM OCR: model={resp.model} stop_reason={resp.stop_reason} "
-                    f"pages={len(pages)} input_tokens={resp.usage.input_tokens} "
-                    f"output_tokens={resp.usage.output_tokens} segments={len(segs)}")
-        if not segs or resp.stop_reason != "end_turn":
-            # "max_tokens" = the answer hit the cap (a runaway or an over-long
-            # page): the JSON is cut short and does not parse. "refusal" = the
-            # model, and any fallback model, declined the page. Either way no
-            # text comes back and the caller falls back to what Azure read.
-            logger.warning(f"LLM OCR gave no usable text: stop_reason={resp.stop_reason} "
-                           f"segments={len(segs)}")
+        segs = []
+        for start in range(0, len(pages), LLM_OCR_PAGES_PER_CALL):
+            part = _llm_ocr_call(client, pages[start:start + LLM_OCR_PAGES_PER_CALL])
+            if not part:
+                # All or nothing: a reading with pages missing in the middle
+                # would replace Azure's full text without a word about the gap.
+                return "", []
+            segs.extend(part)
         return "\n\n".join(t for _, t in segs), segs
     except Exception as ex:
         logger.error(f"LLM OCR failed: {ex!r}")
@@ -2089,7 +2165,7 @@ def _rescue_reason(file_path, file_type, result, normalized_text, locale2, segme
     mismatch and are left alone. `segments` are Azure's tags as given
     (_raw_language_segments), before any are folded into another voice.
     llm_available lets the qa bench ask "would this page be rescued in prod" on a
-    machine without Azure OpenAI keys."""
+    machine without the Claude key."""
     if not normalized_text.strip():
         return "no_text"
     if locale2 not in VOICE_MAP:
