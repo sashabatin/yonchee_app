@@ -10,3 +10,8 @@ corpus/images/*
 # including its manifest, out of git.
 corpus/gen/
 cases.gen.json
+
+# Page set of bench_engines.py (reproducible with `prepare`), and reference
+# texts of the real photos: they carry personal data and stay on this machine.
+corpus/m1/
+corpus/expected.local/

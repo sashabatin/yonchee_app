@@ -101,6 +101,39 @@ python qa/run_tts.py                  # all sampled languages
 python qa/run_tts.py --lang uk,el     # only these
 ```
 
+## Comparing OCR engines
+
+`bench_engines.py` sends the same pages to Azure Read, gpt-4.1-mini (the bot's
+fallback reader) and Claude vision models, with the bot's own prompt, and keeps
+every answer with its time, token counts and cost. `bench_score.py` turns the
+answers into tables: letter and word error, words misread, invented and left
+out per 1000, calls with no usable answer, seconds, and dollars per 1000 pages.
+
+```bash
+python qa/bench_engines.py prepare               # page set: real pages, JPEG re-encodes, ka/hy renders
+python qa/bench_engines.py run --engines read,haiku
+AZURE_OPENAI_ENDPOINT=https://<resource>.openai.azure.com/ \
+  python qa/bench_engines.py run --engines gpt   # uses the `az login` token, no key
+python qa/bench_engines.py status                # answers collected, money spent
+
+python qa/bench_score.py refs                    # reference drafts for the real pages
+python qa/bench_score.py finalize                # write corpus/expected.local/<page>.txt
+python qa/bench_score.py score --per-page        # tables -> results/m1/report.md
+python qa/bench_score.py stability               # the same page asked several times
+```
+
+These calls are paid. Claude spend is counted from each response and a run stops
+before `CLAUDE_CAP_USD`; answers are cached, so repeating a run is free.
+
+A real page has no exact reference text. `refs` drafts one from the engines:
+where they agree the text is taken as is, and every place where they differ is
+listed in `results/m1/refs/<page>.open.txt` with a crop of that line in
+`results/m1/refs/sheets/`. A person looks at the crops and writes the decisions
+to `results/m1/refs/<page>.decisions.json` (`{"<place number>": "<engine whose
+reading is right>"}`, or the right words as a string). Reference texts of the
+real pages stay on this machine (`corpus/expected.local/` is git-ignored): the
+photos carry personal data.
+
 ## Claude-assisted analysis
 
 `analyze.py` takes a `--save-text` results file, picks the cases that went wrong
@@ -133,6 +166,8 @@ python qa/analyze.py qa/results/run-YYYYMMDD-HHMMSS.json
   triggers and page language), `test_segment.py` and `test_llm_ocr.py` (which
   language switches get their own voice), `test_ink_scan.py` (the pixel scan on
   drawn pages), `test_normalize.py` (text clean-up). Run each with `python qa/<name>.py`.
+- `bench_engines.py`, `bench_score.py` — side-by-side comparison of OCR engines
+  (see "Comparing OCR engines").
 - `generate_corpus.py` — synthetic multilingual corpus generator (Pillow).
 - `metrics.py` — CER/WER via Levenshtein (no dependencies).
 - `report.py` — results JSON → markdown.
