@@ -25,8 +25,8 @@ Needs the same Azure keys the bot uses. `app.py` loads them from the repo-root
 `.env` automatically, so if the bot runs locally, this does too. A Telegram token
 is **not** required (a dummy is injected — the bot is never started).
 
-Requires `tesseract` + `poppler` on PATH only for the Georgian/Armenian fallback
-cases (`pinned_lang` = `ka`/`hy`); pure Azure cases don't need them.
+The Georgian/Armenian fallback cases also need `ANTHROPIC_API_KEY` in `.env`
+(the fallback reader is Claude vision, a paid call); pure Azure cases don't.
 
 ## Adding cases
 
@@ -51,7 +51,7 @@ cases (`pinned_lang` = `ka`/`hy`); pure Azure cases don't need them.
      accuracy metric). Omit to skip language scoring for that case.
    - `expected_text_file` — omit if you don't have a reference text yet; the case
      still contributes to language-detection accuracy.
-   - `pinned_lang` — set to `ka`/`hy` to exercise the Tesseract fallback path
+   - `pinned_lang` — set to `ka`/`hy` to exercise the fallback OCR path
      (mirrors a user who pinned that language via `/language`). Usually `null`.
 
 `cases.json` and `corpus/expected/*.txt` are tracked in git; source images are
@@ -101,6 +101,47 @@ python qa/run_tts.py                  # all sampled languages
 python qa/run_tts.py --lang uk,el     # only these
 ```
 
+## Comparing OCR engines
+
+`bench_engines.py` sends the same pages to Azure Read, Claude vision models
+(Sonnet 5.6 is the bot's fallback reader) and gpt-4.1-mini (the fallback before
+it), with the bot's own prompt, and keeps
+every answer with its time, token counts and cost. `bench_score.py` turns the
+answers into tables: letter and word error, words misread, invented and left
+out per 1000, calls with no usable answer, seconds, and dollars per 1000 pages.
+
+```bash
+python qa/bench_engines.py prepare               # page set: real pages, JPEG re-encodes, ka/hy renders
+python qa/bench_engines.py run --engines read,haiku
+AZURE_OPENAI_ENDPOINT=https://<resource>.openai.azure.com/ \
+  python qa/bench_engines.py run --engines gpt   # uses the `az login` token, no key
+python qa/bench_engines.py status                # answers collected, money spent
+
+python qa/bench_score.py refs                    # reference drafts for the real pages
+python qa/bench_score.py finalize                # write corpus/expected.local/<page>.txt
+python qa/bench_score.py score --per-page        # tables -> results/m1/report.md
+python qa/bench_score.py stability               # the same page asked several times
+```
+
+These calls are paid. Claude spend is counted from each response and a run stops
+before `CLAUDE_CAP_USD`; answers are cached, so repeating a run is free.
+
+Engines: `read` (Azure Read), `haiku`, `haiku_think`, `haiku_high`, `sonnet`, `opus`
+(Claude), `bot` (the bot's own fallback reader, as deployed), and the Azure OpenAI
+ones in `AZURE_GPT`: `gpt` (gpt-4.1-mini, the old fallback) and deployments made
+for a comparison (`gpt41`, `gpt5mini`, `luna`, `terra`, each also with low
+reasoning). Those extra deployments were deleted after the comparison of
+2026-12-29; to run them again, create a deployment and put its name in `AZURE_GPT`.
+
+A real page has no exact reference text. `refs` drafts one from the engines:
+where they agree the text is taken as is, and every place where they differ is
+listed in `results/m1/refs/<page>.open.txt` with a crop of that line in
+`results/m1/refs/sheets/`. A person looks at the crops and writes the decisions
+to `results/m1/refs/<page>.decisions.json` (`{"<place number>": "<engine whose
+reading is right>"}`, or the right words as a string). Reference texts of the
+real pages stay on this machine (`corpus/expected.local/` is git-ignored): the
+photos carry personal data.
+
 ## Claude-assisted analysis
 
 `analyze.py` takes a `--save-text` results file, picks the cases that went wrong
@@ -133,6 +174,8 @@ python qa/analyze.py qa/results/run-YYYYMMDD-HHMMSS.json
   triggers and page language), `test_segment.py` and `test_llm_ocr.py` (which
   language switches get their own voice), `test_ink_scan.py` (the pixel scan on
   drawn pages), `test_normalize.py` (text clean-up). Run each with `python qa/<name>.py`.
+- `bench_engines.py`, `bench_score.py` — side-by-side comparison of OCR engines
+  (see "Comparing OCR engines").
 - `generate_corpus.py` — synthetic multilingual corpus generator (Pillow).
 - `metrics.py` — CER/WER via Levenshtein (no dependencies).
 - `report.py` — results JSON → markdown.

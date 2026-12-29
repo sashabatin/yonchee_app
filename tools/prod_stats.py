@@ -169,16 +169,24 @@ def cmd_engine(env, days):
                "by day=format_datetime(startofday(timestamp),'yyyy-MM-dd') | order by day asc")
     rid = (f"/subscriptions/{subscription_id()}/resourceGroups/{RESOURCE_GROUP}"
            f"/providers/Microsoft.CognitiveServices/accounts/{OPENAI_ACCOUNT}")
-    aoai = {ts[:10]: int(v) for ts, v in metric(rid, "AzureOpenAIRequests", days, "P1D", "Total") if v}
+    # The fallback reader was gpt-4.1-mini on Azure OpenAI until the switch to
+    # Claude (2026-12-29). The column stays to show that nothing calls it any more;
+    # once the resource is deleted the metric is simply absent.
+    try:
+        aoai = {ts[:10]: int(v)
+                for ts, v in metric(rid, "AzureOpenAIRequests", days, "P1D", "Total") if v}
+    except SystemExit:
+        aoai = {}
     days_seen = sorted({r[0] for r in rows} | set(aoai))
     by_day = {r[0]: r for r in rows}
     table(["day", "requests", "read", "llm", "llm_asked", "azure_openai_calls"],
           [[d, *(by_day[d][1:] if d in by_day else [0, 0, 0, 0]), aoai.get(d, 0)] for d in days_seen])
     total = sum(r[1] for r in rows)
     calls = sum(aoai.values())
-    print(f"\n{total} bot requests ({env}), {calls} Azure OpenAI calls (dev and prod share the "
-          f"resource) in {days} days.")
-    print("Azure Read should answer almost everything: the LLM is for scripts Read can't read.")
+    print(f"\n{total} bot requests ({env}), {calls} calls to the old Azure OpenAI fallback "
+          f"(dev and prod share the resource; expected 0) in {days} days.")
+    print("Azure Read should answer almost everything: the LLM (Claude) is for scripts "
+          "Read can't read.")
     reasons = kql(usage_filter(env, days) + "| where isnotempty(tostring(d.rescue_reason)) "
                   "| summarize n=count() by reason=tostring(d.rescue_reason), "
                   "engine=tostring(d.ocr_engine) | order by n desc")

@@ -5,11 +5,10 @@ azure-data-tables==12.5.0
 python-dotenv==1.0.1
 setuptools<81
 opencensus-ext-azure==1.1.9
-anthropic>=0.39,<1.0
+anthropic>=0.109,<1.0   # Claude: feedback digest and the vision OCR fallback (ka/hy)
 num2words>=0.5,<1.0  # spell out large numbers for natural TTS (e.g. Ukrainian)
-openai>=1.40,<2.0       # Azure OpenAI vision client for the LLM OCR fallback (ka/hy)
 pymupdf>=1.24,<2.0      # PDF -> image rasterization for LLM OCR (replaces poppler)
-pillow>=10.0,<13        # image ink-coverage scan: detect text Azure Read silently dropped
+pillow>=10.0,<13        # ink-coverage scan (text Azure Read dropped), image prep for the OCR fallback
 
 # No system packages are needed at run time: Azure Speech returns Ogg/Opus, the
 # format of Telegram voice messages, so there is no ffmpeg step.
