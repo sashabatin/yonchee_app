@@ -9,7 +9,8 @@
 //   2. browser_file_upload with the file path,
 //   3. this snippet again: it confirms the "send" popup, waits for the bot's voice
 //      message, returns what the bot wrote, and opens the chooser for the next file.
-// After the last file, cancel the pending chooser with browser_file_upload (no paths).
+// After the last file, cancel the pending chooser with browser_file_upload (no paths)
+// and read the answers: browser_evaluate with () => window.__results.
 //
 // Why the chooser is opened here and filled by browser_file_upload: the MCP server
 // takes over every file chooser as a "modal state"; a snippet that waits for the
@@ -65,6 +66,9 @@ async (page) => {
     bot: last.map(m => m.voice ? '[voice ' + m.dur + ']' : m.text.slice(0, 46)).slice(0, 3),
     buttons: last.flatMap(m => m.buttons).slice(0, 8),
   };
+  // The tool drops the return value while a file chooser is open, so every
+  // result is also kept in the page: read window.__results at the end.
+  await page.evaluate((o) => { (window.__results = window.__results || []).push(o); }, out);
   await openChooser();
   return out;
 }

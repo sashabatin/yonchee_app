@@ -105,11 +105,21 @@ jobs:
           username: ${{ secrets.ACR_USERNAME }}
           password: ${{ secrets.ACR_PASSWORD }}
 
+      # A registry sometimes refuses a push that works a moment later (GitHub's
+      # did on the very first push, while it was creating the package).
       - name: Push the image
         run: |
-          docker push "$GHCR_IMAGE:$TAG-${{ github.run_number }}"
-          docker push "$GHCR_IMAGE:$TAG"
-          docker push "${{ secrets.ACR_LOGIN_SERVER }}/yonchee-bot:$TAG"
+          push() {
+            for attempt in 1 2 3; do
+              docker push "$1" && return 0
+              echo "Push of $1 failed (attempt $attempt), waiting."
+              sleep 15
+            done
+            return 1
+          }
+          push "$GHCR_IMAGE:$TAG-${{ github.run_number }}"
+          push "$GHCR_IMAGE:$TAG"
+          push "${{ secrets.ACR_LOGIN_SERVER }}/yonchee-bot:$TAG"
 
   deploy-dev:
     if: github.ref == 'refs/heads/dev'
