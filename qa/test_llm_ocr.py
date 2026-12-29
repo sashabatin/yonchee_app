@@ -1,14 +1,18 @@
-"""Unit checks for the LLM-OCR parsing/segment helpers (pure, no Azure calls).
+"""Unit checks for the LLM OCR fallback (no network, no paid calls).
 
-The live Azure OpenAI path (run_llm_ocr) needs a provisioned gpt-4o-mini
-deployment and is validated separately via run_ocr.py once configured. Here we
-only exercise the deterministic parsing/segment-building logic.
+Covers the parsing and segment-building helpers, the image the vision model is
+sent, and run_llm_ocr against a stand-in for the Claude client. How well the
+real model reads is measured by bench_engines.py, not here.
 
 Run:  python qa/test_llm_ocr.py
 """
+import io
 import os
 import sys
+import tempfile
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 os.environ.setdefault("TELEGRAM_API_TOKEN", "qa-dummy-token")
@@ -21,6 +25,7 @@ for _stream in (sys.stdout, sys.stderr):
     except (AttributeError, ValueError):
         pass
 
+import app  # noqa: E402
 from app import _parse_llm_segments, _segments_from_raw, _img_mime  # noqa: E402
 
 
@@ -99,6 +104,125 @@ def run():
     check("jpeg magic", _img_mime(b"\xff\xd8\xff\xe0\x00\x10JFIF") == "image/jpeg")
     check("png magic", _img_mime(b"\x89PNG\r\n\x1a\n....") == "image/png")
     check("webp magic", _img_mime(b"RIFF\x00\x00\x00\x00WEBPVP8 ") == "image/webp")
+    check("tiff is not a type the model takes", _img_mime(b"II*\x00\x08\x00\x00\x00") is None)
+
+    # _image_for_llm: what the vision model is sent
+    def encoded(fmt, size=(400, 300)):
+        from PIL import Image
+        img = Image.effect_noise(size, 20).convert("RGB")
+        buf = io.BytesIO()
+        img.save(buf, fmt)
+        return buf.getvalue()
+
+    png = encoded("PNG")
+    check("a small png goes as it is", app._image_for_llm(png) == (png, "image/png"))
+    data, mime = app._image_for_llm(encoded("BMP"))
+    check("a bmp is re-encoded as jpeg", mime == "image/jpeg" and data[:3] == b"\xff\xd8\xff")
+    big = encoded("PNG", (1600, 1200))
+    with patch.object(app, "LLM_IMAGE_MAX_BYTES", 300_000):
+        data, mime = app._image_for_llm(big)
+    check("an oversized image is shrunk under the limit",
+          len(big) > 300_000 and mime == "image/jpeg" and len(data) <= 300_000)
+
+    # run_llm_ocr against a stand-in for the Claude client (no network)
+    answer = '{"segments":[{"lang":"ka","text":"გამარჯობა"},{"lang":"en","text":"Hello"}]}'
+
+    def message(text, stop_reason="end_turn"):
+        return SimpleNamespace(
+            content=[SimpleNamespace(type="thinking", thinking="")] +
+                    ([SimpleNamespace(type="text", text=text)] if text else []),
+            stop_reason=stop_reason, model="claude-sonnet-5-6",
+            usage=SimpleNamespace(input_tokens=900, output_tokens=40))
+
+    class Stream:
+        def __init__(self, result):
+            self.result = result
+
+        def __enter__(self):
+            if isinstance(self.result, Exception):
+                raise self.result
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def get_final_message(self):
+            return self.result
+
+    def client_with(beta_result, plain_result=None):
+        calls = []
+
+        def beta_stream(**kw):
+            calls.append(("beta", kw))
+            return Stream(beta_result)
+
+        def plain_stream(**kw):
+            calls.append(("plain", kw))
+            return Stream(plain_result)
+
+        client = SimpleNamespace(
+            beta=SimpleNamespace(messages=SimpleNamespace(stream=beta_stream)),
+            messages=SimpleNamespace(stream=plain_stream))
+        return client, calls
+
+    import anthropic
+    import httpx
+    with tempfile.TemporaryDirectory() as tmp:
+        page = os.path.join(tmp, "page.png")
+        with open(page, "wb") as f:
+            f.write(png)
+
+        client, calls = client_with(message(answer))
+        with patch.object(app, "ANTHROPIC_API_KEY", "test-key"), \
+             patch.object(anthropic, "Anthropic", return_value=client):
+            text, segs = app.run_llm_ocr(page, "image", None)
+        kw = calls[0][1] if calls else {}
+        blocks = (kw.get("messages") or [{}])[0].get("content") or []
+        check("claude answer -> text and segments",
+              text == "გამარჯობა\n\nHello" and segs == [("ka", "გამარჯობა"), ("en", "Hello")])
+        check("one request, with the refusal fallback on",
+              [c[0] for c in calls] == ["beta"] and kw.get("fallbacks") == "default"
+              and kw.get("betas") == [app.LLM_OCR_FALLBACK_BETA])
+        check("sonnet 5.6, least thinking, capped answer",
+              kw.get("model") == "claude-sonnet-5-6"
+              and kw.get("output_config") == {"effort": "low"}
+              and kw.get("max_tokens") == 3000 + app.LLM_OCR_THINKING_ROOM)
+        check("the page image comes before the prompt",
+              [b.get("type") for b in blocks] == ["image", "text"]
+              and blocks[0]["source"]["media_type"] == "image/png"
+              and blocks[1]["text"] == app.LLM_OCR_PROMPT)
+
+        client, calls = client_with(message("", stop_reason="refusal"))
+        with patch.object(app, "ANTHROPIC_API_KEY", "test-key"), \
+             patch.object(anthropic, "Anthropic", return_value=client):
+            check("a refusal gives no text", app.run_llm_ocr(page, "image", None) == ("", []))
+
+        cut = answer[:30]
+        client, calls = client_with(message(cut, stop_reason="max_tokens"))
+        with patch.object(app, "ANTHROPIC_API_KEY", "test-key"), \
+             patch.object(anthropic, "Anthropic", return_value=client):
+            check("an answer cut at the cap gives no text",
+                  app.run_llm_ocr(page, "image", None) == ("", []))
+
+        rejected = anthropic.BadRequestError(
+            "unknown beta", body=None,
+            response=httpx.Response(400, request=httpx.Request("POST", "https://api.anthropic.com")))
+        client, calls = client_with(rejected, message(answer))
+        with patch.object(app, "ANTHROPIC_API_KEY", "test-key"), \
+             patch.object(anthropic, "Anthropic", return_value=client):
+            text, segs = app.run_llm_ocr(page, "image", None)
+        check("a rejected beta is retried once without it",
+              [c[0] for c in calls] == ["beta", "plain"] and text == "გამარჯობა\n\nHello"
+              and "fallbacks" not in calls[1][1])
+
+        client, calls = client_with(RuntimeError("network down"))
+        with patch.object(app, "ANTHROPIC_API_KEY", "test-key"), \
+             patch.object(anthropic, "Anthropic", return_value=client):
+            check("a failed call gives ('', None)", app.run_llm_ocr(page, "image", None) == ("", None))
+
+        with patch.object(app, "ANTHROPIC_API_KEY", ""), \
+             patch.object(anthropic, "Anthropic", side_effect=AssertionError("no client")):
+            check("no key -> no call", app.run_llm_ocr(page, "image", None) == ("", None))
 
     print()
     if failures:

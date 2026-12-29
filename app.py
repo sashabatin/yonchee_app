@@ -497,21 +497,30 @@ ADMIN_USER_IDS = {x.strip() for x in os.environ.get("ADMIN_USER_IDS", "").split(
 # User IDs that bypass all daily/bonus limits (e.g. owner, testers). Admins are unlimited too.
 UNLIMITED_USER_IDS = {x.strip() for x in os.environ.get("UNLIMITED_USER_IDS", "").split(",") if x.strip()}
 OCR_FALLBACK = os.environ.get("OCR_FALLBACK", "llm").strip().lower()  # llm (default) | off
-# Azure OpenAI (vision) for the LLM OCR fallback — reads scripts Azure Read can't
-# (Georgian/Armenian). When these aren't set the fallback yields no text (those
-# languages simply can't be read); there is no on-box OCR engine anymore.
-AZURE_OPENAI_ENDPOINT = os.environ.get("AZURE_OPENAI_ENDPOINT", "").strip()
-AZURE_OPENAI_API_KEY = os.environ.get("AZURE_OPENAI_API_KEY", "").strip()
-AZURE_OPENAI_DEPLOYMENT = os.environ.get("AZURE_OPENAI_DEPLOYMENT", "gpt-4.1-mini").strip()
-AZURE_OPENAI_API_VERSION = os.environ.get("AZURE_OPENAI_API_VERSION", "2024-10-21").strip()
+# Claude vision is the fallback OCR: it reads what Azure Read can't (Georgian,
+# Armenian, a column Read drops). Without ANTHROPIC_API_KEY the fallback yields
+# no text; there is no on-box OCR engine.
+# Why Sonnet 5.6: on 26 Georgian and Armenian pages (qa/bench_engines.py,
+# 2026-12-29) it invented no words. gpt-4.1-mini, the fallback before it, wrote
+# fluent text that was not on the page, and Haiku 5.5 rephrased dense small print.
+ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+LLM_OCR_MODEL = os.environ.get("LLM_OCR_MODEL", "claude-sonnet-5-6").strip()
 LLM_OCR_MAX_PDF_PAGES = int(os.environ.get("LLM_OCR_MAX_PDF_PAGES", "10"))
-# Output cap for the LLM transcription. Measured on dev (2026-12-28, Azure Monitor
-# GeneratedTokens): a 1200-character Armenian page took 369 tokens, a
-# 2800-character English+Georgian page 661-687, so 3000 a page is several times
-# a dense page. A flat 8000 let a runaway answer (the model repeating itself)
-# hold a request for a minute, and was too little for a 10-page PDF.
+# Output cap for the transcription. Measured with Sonnet 5.6: a 1200-character
+# Georgian page took about 950 output tokens and a 2800-character
+# English+Georgian page about 1650, thinking included, so 3000 a page is roomy.
+# The cap is there so that a runaway answer (a model repeating itself) cannot
+# hold a request for minutes.
 LLM_OCR_MAX_TOKENS_PER_PAGE = 3000
 LLM_OCR_MAX_TOKENS = 16000
+# The model always thinks before it answers, and thinking counts toward the cap.
+LLM_OCR_THINKING_ROOM = 3000
+# If the model declines a page for safety reasons, the API re-runs the request
+# on another Claude model inside the same call (a beta feature, hence the name).
+LLM_OCR_FALLBACK_BETA = "server-side-fallback-2026-07-01"
+# The API takes at most 5 MB an image and 32 MB a request, both counted after
+# base64 encoding, which adds a third. 2 MB an image keeps a 10-page PDF inside.
+LLM_IMAGE_MAX_BYTES = 2_000_000
 SUPPORT_PAYMENT_MODE = os.environ.get("SUPPORT_PAYMENT_MODE", "admin_stub").strip().lower()  # instant | admin_stub
 
 
@@ -1225,12 +1234,13 @@ def _tidy_segments(segments, dominant, joiner=""):
 FALLBACK_LANGS = {"ka", "hy"}        # routed to the fallback OCR engine
 
 
-def _azure_openai_configured():
-    return bool(AZURE_OPENAI_ENDPOINT and AZURE_OPENAI_API_KEY)
+def _llm_ocr_configured():
+    return bool(ANTHROPIC_API_KEY)
 
 
-def _img_mime(data: bytes) -> str:
-    """Sniff an image's MIME type from its magic bytes (for the vision data URL)."""
+def _img_mime(data: bytes):
+    """An image's MIME type from its magic bytes, or None when it is not one of
+    the four types the vision model takes (JPEG, PNG, WebP, GIF)."""
     if data[:3] == b"\xff\xd8\xff":
         return "image/jpeg"
     if data[:8] == b"\x89PNG\r\n\x1a\n":
@@ -1239,7 +1249,29 @@ def _img_mime(data: bytes) -> str:
         return "image/webp"
     if data[:6] in (b"GIF87a", b"GIF89a"):
         return "image/gif"
-    return "image/png"
+    return None
+
+
+def _image_for_llm(data: bytes):
+    """(bytes, mime) the vision model accepts. A file that is already a JPEG,
+    PNG, WebP or GIF within the size limit goes as it is; a TIFF or BMP, or a
+    file that is too large, is turned upright and re-encoded as JPEG, a fifth
+    smaller at each step until it fits (or is down to 800 px, where a page
+    stops being readable anyway)."""
+    mime = _img_mime(data)
+    if mime and len(data) <= LLM_IMAGE_MAX_BYTES:
+        return data, mime
+    import io
+    from PIL import Image, ImageOps
+    img = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("RGB")
+    side, quality = 3000, 90
+    while True:
+        img.thumbnail((side, side))
+        buf = io.BytesIO()
+        img.save(buf, "JPEG", quality=quality)
+        if buf.tell() <= LLM_IMAGE_MAX_BYTES or side <= 800:
+            return buf.getvalue(), "image/jpeg"
+        side, quality = int(side * 0.8), max(70, quality - 5)
 
 
 def _pdf_to_png_bytes(file_path, max_pages):
@@ -1473,47 +1505,67 @@ def _parse_llm_segments(raw):
     return segs
 
 
+def _llm_ocr_request(pages):
+    """The Claude request for a list of page images (bytes)."""
+    import base64
+    content = []
+    for page in pages:
+        data, mime = _image_for_llm(page)
+        content.append({"type": "image", "source": {
+            "type": "base64", "media_type": mime,
+            "data": base64.b64encode(data).decode("ascii")}})
+    content.append({"type": "text", "text": LLM_OCR_PROMPT})
+    return dict(
+        model=LLM_OCR_MODEL,
+        max_tokens=(min(LLM_OCR_MAX_TOKENS, LLM_OCR_MAX_TOKENS_PER_PAGE * max(1, len(pages)))
+                    + LLM_OCR_THINKING_ROOM),
+        # Reading a page aloud needs no reasoning: the least thinking the model allows.
+        thinking={"type": "adaptive"},
+        output_config={"effort": "low"},
+        messages=[{"role": "user", "content": content}],
+    )
+
+
 def run_llm_ocr(file_path, file_type, locale2):
-    """OCR via Azure OpenAI vision (gpt-4.1-mini): reads scripts Azure Read can't
-    (Georgian, Armenian, ...) and returns language-tagged segments so a mixed page
-    is read with the right voice per language. Returns (text, raw_segments), or
-    ('', None) when Azure OpenAI isn't configured or the call fails."""
-    if not _azure_openai_configured():
-        logger.warning("OCR_FALLBACK=llm but Azure OpenAI is not configured "
-                       "(set AZURE_OPENAI_ENDPOINT / AZURE_OPENAI_API_KEY).")
+    """OCR via Claude vision: reads scripts Azure Read can't (Georgian, Armenian,
+    ...) and returns language-tagged segments so a mixed page is read with the
+    right voice per language. Returns (text, raw_segments), or ('', None) when
+    ANTHROPIC_API_KEY isn't set or the call fails."""
+    if not _llm_ocr_configured():
+        logger.warning("OCR_FALLBACK=llm but ANTHROPIC_API_KEY is not set.")
         return "", None
     try:
-        import base64
-        from openai import AzureOpenAI
+        import anthropic
         if file_type == "pdf":
-            images = [(png, "image/png") for png in
-                      _pdf_to_png_bytes(file_path, LLM_OCR_MAX_PDF_PAGES)]
+            pages = _pdf_to_png_bytes(file_path, LLM_OCR_MAX_PDF_PAGES)
         else:
             with open(file_path, "rb") as f:
-                data = f.read()
-            images = [(data, _img_mime(data))]
-        content = [{"type": "text", "text": LLM_OCR_PROMPT}]
-        for img, mime in images:
-            b64 = base64.b64encode(img).decode("ascii")
-            content.append({"type": "image_url",
-                            "image_url": {"url": f"data:{mime};base64,{b64}"}})
-        client = AzureOpenAI(azure_endpoint=AZURE_OPENAI_ENDPOINT,
-                             api_key=AZURE_OPENAI_API_KEY,
-                             api_version=AZURE_OPENAI_API_VERSION)
-        resp = client.chat.completions.create(
-            model=AZURE_OPENAI_DEPLOYMENT,
-            messages=[{"role": "user", "content": content}],
-            temperature=0,
-            max_tokens=min(LLM_OCR_MAX_TOKENS, LLM_OCR_MAX_TOKENS_PER_PAGE * max(1, len(images))),
-            response_format={"type": "json_object"},
-        )
-        choice = resp.choices[0]
-        segs = _parse_llm_segments(choice.message.content or "")
-        if not segs or choice.finish_reason != "stop":
-            # "length" = the answer hit the cap: a runaway or an over-long page.
-            # The JSON is cut short and does not parse, so nothing is returned.
-            logger.warning(f"LLM OCR gave no usable text: finish_reason={choice.finish_reason} "
-                           f"completion_tokens={getattr(resp.usage, 'completion_tokens', None)} "
+                pages = [f.read()]
+        request = _llm_ocr_request(pages)
+        client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY, timeout=120, max_retries=2)
+        # Streamed, so a long answer for a 10-page PDF does not hit an HTTP timeout.
+        try:
+            with client.beta.messages.stream(betas=[LLM_OCR_FALLBACK_BETA], fallbacks="default",
+                                             **request) as stream:
+                resp = stream.get_final_message()
+        except anthropic.BadRequestError as ex:
+            # A beta the API no longer knows answers 400. A reading without the
+            # refusal safety net is better than no reading, so ask once more
+            # without it; a request that is bad in itself fails again below.
+            logger.warning(f"LLM OCR: request with refusal fallback rejected ({ex!r}); "
+                           f"retrying without it")
+            with client.messages.stream(**request) as stream:
+                resp = stream.get_final_message()
+        segs = _parse_llm_segments("".join(b.text for b in resp.content if b.type == "text"))
+        logger.info(f"LLM OCR: model={resp.model} stop_reason={resp.stop_reason} "
+                    f"pages={len(pages)} input_tokens={resp.usage.input_tokens} "
+                    f"output_tokens={resp.usage.output_tokens} segments={len(segs)}")
+        if not segs or resp.stop_reason != "end_turn":
+            # "max_tokens" = the answer hit the cap (a runaway or an over-long
+            # page): the JSON is cut short and does not parse. "refusal" = the
+            # model, and any fallback model, declined the page. Either way no
+            # text comes back and the caller falls back to what Azure read.
+            logger.warning(f"LLM OCR gave no usable text: stop_reason={resp.stop_reason} "
                            f"segments={len(segs)}")
         return "\n\n".join(t for _, t in segs), segs
     except Exception as ex:
@@ -1550,7 +1602,7 @@ def run_fallback_ocr(file_path, file_type, locale2):
     """Run the LLM OCR engine for an Azure-unsupported language (Georgian/
     Armenian). Returns (text, raw_segments), or ('', None) when the LLM isn't
     configured — the caller then reports no text for that language."""
-    if OCR_FALLBACK == "llm" and _azure_openai_configured():
+    if OCR_FALLBACK == "llm" and _llm_ocr_configured():
         return run_llm_ocr(file_path, file_type, locale2)
     return "", None
 
@@ -1924,7 +1976,7 @@ def extract_text(file_path: str, file_type: str, pinned_lang: str = None) -> Ocr
     segments = _tidy_segments(raw_segments, locale2) if raw_segments else None
 
     if reason:
-        if OCR_FALLBACK == "llm" and _azure_openai_configured():
+        if OCR_FALLBACK == "llm" and _llm_ocr_configured():
             raw, raw_segments = run_llm_ocr(file_path, file_type, pinned_lang)
             text = normalize_ocr_text(raw or "")
             if text.strip() and _llm_text_accepted(reason, text, normalized_text):
@@ -2052,7 +2104,7 @@ def _rescue_reason(file_path, file_type, result, normalized_text, locale2, segme
     if _has_hidden_distinct_script(normalized_text, locale2):
         return "hidden_script"
     if llm_available is None:
-        llm_available = OCR_FALLBACK == "llm" and _azure_openai_configured()
+        llm_available = OCR_FALLBACK == "llm" and _llm_ocr_configured()
     # The pixel scan is only worth running when the LLM can act on it.
     if (llm_available and _ink_scan_eligible(file_type, ocr_pages)
             and _unread_ink_fraction(file_path, file_type, result) >= UNREAD_INK_MIN_FRACTION):

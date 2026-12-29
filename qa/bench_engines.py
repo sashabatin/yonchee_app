@@ -1,7 +1,7 @@
 """Measure OCR engines side by side on the same pages.
 
-Engines: Azure Read (the bot's main reader), gpt-4.1-mini on Azure OpenAI (the
-bot's fallback reader) and Claude vision models. Every LLM gets the bot's own
+Engines: Azure Read (the bot's main reader), Claude vision models (Sonnet 5.6 is
+the bot's fallback reader) and gpt-4.1-mini on Azure OpenAI (the fallback before it). Every LLM gets the bot's own
 prompt (app.LLM_OCR_PROMPT) and the same image bytes, and every answer goes
 through the bot's normalize_ocr_text, so the numbers describe what a user
 would hear.
@@ -71,7 +71,10 @@ CLAUDE = {
 }
 ENGINES = ["read", "gpt"] + list(CLAUDE)
 
+# gpt-4.1-mini was the bot's fallback until 2026-12-29; it stays here as a baseline.
+GPT_ENDPOINT = os.environ.get("AZURE_OPENAI_ENDPOINT", "").strip()
 GPT_DEPLOYMENT = os.environ.get("AZURE_OPENAI_DEPLOYMENT", "gpt-4.1-mini")
+GPT_API_VERSION = "2024-10-21"
 # The deployment has 20 000 tokens a minute and the live bot shares it. One page
 # is counted as about 4 500 (image + the answer cap), so one call every 20 s
 # leaves the bot room for its own fallback call.
@@ -219,10 +222,9 @@ def load_docs():
 
 def _images_for(app, path):
     if path.suffix.lower() == ".pdf":
-        return [(png, "image/png")
+        return [app._image_for_llm(png)
                 for png in app._pdf_to_png_bytes(str(path), app.LLM_OCR_MAX_PDF_PAGES)]
-    data = path.read_bytes()
-    return [(data, app._img_mime(data))]
+    return [app._image_for_llm(path.read_bytes())]
 
 
 def _answer(app, raw, finish, usable_finish):
@@ -248,14 +250,14 @@ _clients = {}
 def run_gpt(app, path):
     from openai import AzureOpenAI
     if "gpt" not in _clients:
-        if not app.AZURE_OPENAI_ENDPOINT:
+        if not GPT_ENDPOINT:
             sys.exit("Set AZURE_OPENAI_ENDPOINT to run the gpt engine.")
         from azure.identity import AzureCliCredential, get_bearer_token_provider
         token = get_bearer_token_provider(AzureCliCredential(),
                                           "https://cognitiveservices.azure.com/.default")
-        _clients["gpt"] = AzureOpenAI(azure_endpoint=app.AZURE_OPENAI_ENDPOINT,
+        _clients["gpt"] = AzureOpenAI(azure_endpoint=GPT_ENDPOINT,
                                       azure_ad_token_provider=token,
-                                      api_version=app.AZURE_OPENAI_API_VERSION,
+                                      api_version=GPT_API_VERSION,
                                       timeout=180, max_retries=1)
     images = _images_for(app, path)
     content = [{"type": "text", "text": app.LLM_OCR_PROMPT}]

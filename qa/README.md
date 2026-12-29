@@ -25,8 +25,8 @@ Needs the same Azure keys the bot uses. `app.py` loads them from the repo-root
 `.env` automatically, so if the bot runs locally, this does too. A Telegram token
 is **not** required (a dummy is injected — the bot is never started).
 
-Requires `tesseract` + `poppler` on PATH only for the Georgian/Armenian fallback
-cases (`pinned_lang` = `ka`/`hy`); pure Azure cases don't need them.
+The Georgian/Armenian fallback cases also need `ANTHROPIC_API_KEY` in `.env`
+(the fallback reader is Claude vision, a paid call); pure Azure cases don't.
 
 ## Adding cases
 
@@ -51,7 +51,7 @@ cases (`pinned_lang` = `ka`/`hy`); pure Azure cases don't need them.
      accuracy metric). Omit to skip language scoring for that case.
    - `expected_text_file` — omit if you don't have a reference text yet; the case
      still contributes to language-detection accuracy.
-   - `pinned_lang` — set to `ka`/`hy` to exercise the Tesseract fallback path
+   - `pinned_lang` — set to `ka`/`hy` to exercise the fallback OCR path
      (mirrors a user who pinned that language via `/language`). Usually `null`.
 
 `cases.json` and `corpus/expected/*.txt` are tracked in git; source images are
@@ -103,8 +103,9 @@ python qa/run_tts.py --lang uk,el     # only these
 
 ## Comparing OCR engines
 
-`bench_engines.py` sends the same pages to Azure Read, gpt-4.1-mini (the bot's
-fallback reader) and Claude vision models, with the bot's own prompt, and keeps
+`bench_engines.py` sends the same pages to Azure Read, Claude vision models
+(Sonnet 5.6 is the bot's fallback reader) and gpt-4.1-mini (the fallback before
+it), with the bot's own prompt, and keeps
 every answer with its time, token counts and cost. `bench_score.py` turns the
 answers into tables: letter and word error, words misread, invented and left
 out per 1000, calls with no usable answer, seconds, and dollars per 1000 pages.

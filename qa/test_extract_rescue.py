@@ -97,7 +97,7 @@ def run():
          patch.object(app, "run_llm_ocr",
                        return_value=(rescued_text, [("ka", rescued_text)])), \
          patch.object(app, "OCR_FALLBACK", "llm"), \
-         patch.object(app, "_azure_openai_configured", return_value=True):
+         patch.object(app, "_llm_ocr_configured", return_value=True):
         result = app.extract_text(fake_path, "image")
 
     check("3-way split triggers the LLM rescue", result.text.startswith(rescued_text))
@@ -116,7 +116,7 @@ def run():
          patch.object(app, "run_llm_ocr", side_effect=AssertionError("should not be called")), \
          patch.object(app, "_unread_ink_fraction", return_value=0.0), \
          patch.object(app, "OCR_FALLBACK", "llm"), \
-         patch.object(app, "_azure_openai_configured", return_value=True):
+         patch.object(app, "_llm_ocr_configured", return_value=True):
         result2 = app.extract_text(fake_path, "image")
 
     check("2-language page is not rescued", result2.locale2 == "ru" and result2.segments is not None)
@@ -137,7 +137,7 @@ def run():
          patch.object(app, "run_llm_ocr", side_effect=AssertionError("should not be called")), \
          patch.object(app, "_unread_ink_fraction", return_value=0.0), \
          patch.object(app, "OCR_FALLBACK", "llm"), \
-         patch.object(app, "_azure_openai_configured", return_value=True):
+         patch.object(app, "_llm_ocr_configured", return_value=True):
         result3 = app.extract_text(fake_path, "image")
 
     check("genuine 3-language kk+ru+en page is not rescued",
@@ -158,7 +158,7 @@ def run():
          patch.object(app, "run_llm_ocr",
                        return_value=(rescued_text, [("ka", rescued_text), ("en", "the english half")])), \
          patch.object(app, "OCR_FALLBACK", "llm"), \
-         patch.object(app, "_azure_openai_configured", return_value=True):
+         patch.object(app, "_llm_ocr_configured", return_value=True):
         result4 = app.extract_text(fake_path, "image")
 
     check("untagged Georgian column triggers the LLM rescue",
@@ -177,7 +177,7 @@ def run():
          patch.object(app, "run_llm_ocr",
                        return_value=(rescued_text, [("ka", rescued_text), ("en", "english half")])), \
          patch.object(app, "OCR_FALLBACK", "llm"), \
-         patch.object(app, "_azure_openai_configured", return_value=True):
+         patch.object(app, "_llm_ocr_configured", return_value=True):
         result5 = app.extract_text(fake_path, "image")
 
     check("dropped column (high unread ink) triggers the LLM rescue",
@@ -190,7 +190,7 @@ def run():
          patch.object(app, "_unread_ink_fraction", return_value=0.02), \
          patch.object(app, "run_llm_ocr", side_effect=AssertionError("should not be called")), \
          patch.object(app, "OCR_FALLBACK", "llm"), \
-         patch.object(app, "_azure_openai_configured", return_value=True):
+         patch.object(app, "_llm_ocr_configured", return_value=True):
         result6 = app.extract_text(fake_path, "image")
 
     check("clean English page with low unread ink is not rescued",
@@ -208,7 +208,7 @@ def run():
          patch.object(app, "_unread_ink_fraction", return_value=0.52), \
          patch.object(app, "run_llm_ocr", return_value=(retold, [("en", retold)])), \
          patch.object(app, "OCR_FALLBACK", "llm"), \
-         patch.object(app, "_azure_openai_configured", return_value=True):
+         patch.object(app, "_llm_ocr_configured", return_value=True):
         result7 = app.extract_text(fake_path, "image")
 
     check("LLM text without a new script is rejected, Azure text stays",
@@ -233,7 +233,7 @@ def run():
          patch.object(app, "run_llm_ocr", side_effect=AssertionError("should not be called")), \
          patch.object(app, "_unread_ink_fraction", return_value=0.0), \
          patch.object(app, "OCR_FALLBACK", "llm"), \
-         patch.object(app, "_azure_openai_configured", return_value=True):
+         patch.object(app, "_llm_ocr_configured", return_value=True):
         result8 = app.extract_text(fake_path, "image")
 
     check("Ukrainian page tagged mostly ru is read in Ukrainian",
@@ -246,7 +246,7 @@ def run():
                        return_value=_Poller(all_ru_tagged)), \
          patch.object(app, "_unread_ink_fraction", return_value=0.0), \
          patch.object(app, "OCR_FALLBACK", "llm"), \
-         patch.object(app, "_azure_openai_configured", return_value=True):
+         patch.object(app, "_llm_ocr_configured", return_value=True):
         result9 = app.extract_text(fake_path, "image")
 
     check("Ukrainian page tagged entirely ru is read in Ukrainian", result9.locale2 == "uk")
@@ -260,7 +260,7 @@ def run():
                        return_value=_Poller(ru_page)), \
          patch.object(app, "_unread_ink_fraction", return_value=0.0), \
          patch.object(app, "OCR_FALLBACK", "llm"), \
-         patch.object(app, "_azure_openai_configured", return_value=True):
+         patch.object(app, "_llm_ocr_configured", return_value=True):
         result10 = app.extract_text(fake_path, "image")
 
     check("Russian page half-tagged uk is read in Russian, one voice",
@@ -272,7 +272,7 @@ def run():
                        return_value=_Poller(both)), \
          patch.object(app, "_unread_ink_fraction", return_value=0.0), \
          patch.object(app, "OCR_FALLBACK", "llm"), \
-         patch.object(app, "_azure_openai_configured", return_value=True):
+         patch.object(app, "_llm_ocr_configured", return_value=True):
         result11 = app.extract_text(fake_path, "image")
 
     check("genuine uk+ru page keeps two voices",
@@ -294,7 +294,7 @@ def run():
          patch.object(app, "run_llm_ocr",
                        return_value=(rescued_text, [("ka", rescued_text)])), \
          patch.object(app, "OCR_FALLBACK", "llm"), \
-         patch.object(app, "_azure_openai_configured", return_value=True):
+         patch.object(app, "_llm_ocr_configured", return_value=True):
         result12 = app.extract_text(fake_path, "image")
 
     check("on a multilingual page a small span with a wrong-script tag triggers the rescue",
@@ -313,7 +313,7 @@ def run():
                        return_value=(rescued_text, [("ka", rescued_text)])), \
          patch.object(app, "_unread_ink_fraction", return_value=0.0), \
          patch.object(app, "OCR_FALLBACK", "llm"), \
-         patch.object(app, "_azure_openai_configured", return_value=True):
+         patch.object(app, "_llm_ocr_configured", return_value=True):
         result13 = app.extract_text(fake_path, "image")
 
     check("a page tagged Thai without Thai letters triggers the rescue",
@@ -328,7 +328,7 @@ def run():
          patch.object(app, "run_llm_ocr", return_value=("", [])), \
          patch.object(app, "_unread_ink_fraction", return_value=0.0), \
          patch.object(app, "OCR_FALLBACK", "llm"), \
-         patch.object(app, "_azure_openai_configured", return_value=True):
+         patch.object(app, "_llm_ocr_configured", return_value=True):
         result13b = app.extract_text(fake_path, "image")
 
     check("wrong-alphabet page the LLM can't read gives no text, not garbage",
@@ -342,7 +342,7 @@ def run():
          patch.object(app, "run_llm_ocr", side_effect=AssertionError("should not be called")), \
          patch.object(app, "_unread_ink_fraction", return_value=0.0), \
          patch.object(app, "OCR_FALLBACK", "llm"), \
-         patch.object(app, "_azure_openai_configured", return_value=True):
+         patch.object(app, "_llm_ocr_configured", return_value=True):
         result14 = app.extract_text(fake_path, "image")
 
     check("a real Thai page stays on Azure Read",
@@ -367,7 +367,7 @@ def run():
                        return_value=(rescued_text, [("ka", rescued_text)])), \
          patch.object(app, "_unread_ink_fraction", return_value=0.0), \
          patch.object(app, "OCR_FALLBACK", "llm"), \
-         patch.object(app, "_azure_openai_configured", return_value=True):
+         patch.object(app, "_llm_ocr_configured", return_value=True):
         result15 = app.extract_text(fake_path, "image")
 
     check("Thai garbage with confetti tags triggers the rescue",
@@ -387,7 +387,7 @@ def run():
          patch.object(app, "run_llm_ocr", side_effect=AssertionError("should not be called")), \
          patch.object(app, "_unread_ink_fraction", return_value=0.0), \
          patch.object(app, "OCR_FALLBACK", "llm"), \
-         patch.object(app, "_azure_openai_configured", return_value=True):
+         patch.object(app, "_llm_ocr_configured", return_value=True):
         result16 = app.extract_text(fake_path, "image")
 
     check("an honest Thai+English page stays on Azure Read",
@@ -404,7 +404,7 @@ def run():
                        return_value=_Poller(ru_with_address)), \
          patch.object(app, "_unread_ink_fraction", return_value=0.0), \
          patch.object(app, "OCR_FALLBACK", "llm"), \
-         patch.object(app, "_azure_openai_configured", return_value=True):
+         patch.object(app, "_llm_ocr_configured", return_value=True):
         result17 = app.extract_text(fake_path, "image")
 
     check("Russian page with a Ukrainian address stays Russian", result17.locale2 == "ru")

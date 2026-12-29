@@ -7,4 +7,7 @@
 # The toolkit imports the bot (app.py), so it needs the bot's deps too:
 -r ../requirements.txt
 # Plus image rendering for generate_corpus.py:
-Pillow>=10,<12
+Pillow>=10,<13
+# Plus the gpt-4.1-mini engine of bench_engines.py (reached with the az login token):
+openai>=1.40,<2.0
+azure-identity>=1.17
