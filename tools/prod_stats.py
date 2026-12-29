@@ -1,12 +1,13 @@
 """Read-only numbers about the running bot: usage, latency, which OCR engine
-answered, errors, cost and how long the container stays warm.
+answered, errors, cost, how long the container stays warm and how long a cold
+start takes.
 
 Why it exists: in 2026 a trigger sent most pages to the LLM engine instead of
 Azure Read for six months and nobody saw it, because finding out took a dozen
 hand-written queries. These are those queries, kept in one place.
 
-It only reads (App Insights, Azure Monitor metrics, Cost Management) through the
-`az` CLI, so it needs `az login` and nothing else. User ids never appear in the
+It only reads (App Insights, Log Analytics, Azure Monitor metrics, Cost Management)
+through the `az` CLI, so it needs `az login` and nothing else. User ids never appear in the
 output: counts only, and ids inside error messages are masked.
 
 Usage:
@@ -15,7 +16,8 @@ Usage:
     python tools/prod_stats.py engine      # Azure Read vs LLM, per day
     python tools/prod_stats.py errors
     python tools/prod_stats.py warm        # cold starts and replica hours vs the free grant
-    python tools/prod_stats.py cost        # by service, this month and the previous one
+    python tools/prod_stats.py starts      # each cold start: image size, pull time, time to start
+    python tools/prod_stats.py cost        # by service and meter, this month and the previous one
 """
 import argparse
 import json
@@ -31,6 +33,7 @@ from datetime import datetime, timedelta, timezone
 RESOURCE_GROUP = os.environ.get("YONCHEE_RG", "younchee-bot-rg")
 APP_INSIGHTS = os.environ.get("YONCHEE_APPINSIGHTS", "yonchee-app-insights")
 OPENAI_ACCOUNT = os.environ.get("YONCHEE_OPENAI", "yonchee-openai")
+ENVIRONMENT = os.environ.get("YONCHEE_ENVIRONMENT", "yonchee-env")
 APP_NAME = "yonchee-bot-{env}"
 
 # Consumption plan free grant, per subscription per month (learn.microsoft.com,
@@ -104,6 +107,20 @@ def kql(query):
     out = az("rest", "--method", "post",
              "--url", f"https://api.applicationinsights.io/v1/apps/{_cache['app_id']}/query",
              "--resource", "https://api.applicationinsights.io", body={"query": query})
+    return out["tables"][0]["rows"]
+
+
+def logs_kql(query):
+    """Rows of a query against the Log Analytics workspace of the Container Apps
+    environment: container events (scheduled, image pulled, started) are there,
+    not in App Insights."""
+    if "workspace" not in _cache:
+        _cache["workspace"] = az(
+            "containerapp", "env", "show", "-g", RESOURCE_GROUP, "-n", ENVIRONMENT, "--query",
+            "properties.appLogsConfiguration.logAnalyticsConfiguration.customerId")
+    out = az("rest", "--method", "post",
+             "--url", f"https://api.loganalytics.io/v1/workspaces/{_cache['workspace']}/query",
+             "--resource", "https://api.loganalytics.io", body={"query": query})
     return out["tables"][0]["rows"]
 
 
@@ -236,6 +253,72 @@ def cmd_warm(env, days):
     print("The free grant is per subscription per calendar month and shared by all container apps.")
 
 
+def _median(values):
+    values = sorted(values)
+    if not values:
+        return None
+    mid = len(values) // 2
+    return values[mid] if len(values) % 2 else (values[mid - 1] + values[mid]) / 2
+
+
+def cold_starts(env, days):
+    """One dict per replica that started: when it was given a node, how long the
+    image pull took, how big the image is and when the container started."""
+    rows = logs_kql(
+        f"ContainerAppSystemLogs_CL | where TimeGenerated > ago({days}d) "
+        f"| where ContainerAppName_s == '{APP_NAME.format(env=env)}' "
+        "| where Reason_s in ('AssigningReplica', 'PulledImage', 'ContainerStarted') "
+        "| project TimeGenerated, Reason_s, Log_s, ReplicaName_s | order by TimeGenerated asc")
+    starts = {}
+    for stamp, reason, log, replica in rows:
+        log = log or ""
+        if reason == "AssigningReplica":
+            m = re.search(r"Replica '([^']+)'", log)
+            replica = m.group(1) if m else replica
+        if not replica:
+            continue
+        one = starts.setdefault(replica, {"replica": replica})
+        when = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        if reason == "AssigningReplica":
+            one.setdefault("scheduled", when)
+        elif reason == "ContainerStarted":
+            one.setdefault("started", when)
+        elif reason == "PulledImage":
+            m = re.search(r'image "([^"]+)" in ([0-9.]+)(ms|s)\. Image size: (\d+) bytes', log)
+            if m:
+                one["image"] = m.group(1)
+                one["pull_s"] = float(m.group(2)) / (1000 if m.group(3) == "ms" else 1)
+                one["image_mb"] = int(m.group(4)) / 1e6
+    return [s for s in starts.values() if "started" in s]
+
+
+def cmd_starts(env, days):
+    starts = cold_starts(env, days)
+    rows = []
+    for s in starts:
+        image = s.get("image", "")
+        registry = "ghcr" if image.startswith("ghcr.io/") else "acr" if "azurecr.io/" in image else "?"
+        revision = re.sub(r"-[a-z0-9]+-[a-z0-9]+$", "", s["replica"]).split("--")[-1]
+        total = (s["started"] - s["scheduled"]).total_seconds() if "scheduled" in s else None
+        s["registry"], s["total_s"] = registry, total
+        rows.append([s["started"].strftime("%Y-%m-%d %H:%M"), revision, registry,
+                     f"{s['image_mb']:.0f}" if "image_mb" in s else "",
+                     f"{s['pull_s']:.1f}" if "pull_s" in s else "cached",
+                     f"{total:.0f}" if total is not None else ""])
+    table(["started_utc", "revision", "registry", "image_mb", "pull_s", "node_to_start_s"], rows)
+    print()
+    for registry in sorted({s["registry"] for s in starts}):
+        mine = [s for s in starts if s["registry"] == registry]
+        pulls = [s["pull_s"] for s in mine if "pull_s" in s]
+        totals = [s["total_s"] for s in mine if s["total_s"] is not None]
+        if pulls:
+            print(f"{registry}: {len(mine)} starts, image pull median {_median(pulls):.1f} s "
+                  f"(max {max(pulls):.1f}), node to container start median {_median(totals):.0f} s")
+    print("node_to_start = from the replica getting a node to the container starting; the "
+          "request has waited a few seconds more before that, and the bot needs 1-2 s to come up. "
+          "`latency` shows the whole wait as queue.")
+
+
 def cmd_cost(env, days):
     today = datetime.now(timezone.utc)
     first_prev = (today.replace(day=1) - timedelta(days=1)).replace(day=1)
@@ -247,20 +330,22 @@ def cmd_cost(env, days):
                                   "to": today.strftime("%Y-%m-%dT23:59:59Z")},
                    "dataset": {"granularity": "Monthly",
                                "aggregation": {"totalCost": {"name": "Cost", "function": "Sum"}},
-                               "grouping": [{"type": "Dimension", "name": "ServiceName"}]}})
+                               "grouping": [{"type": "Dimension", "name": "ServiceName"},
+                                            {"type": "Dimension", "name": "Meter"}]}})
     months = {}
-    for cost, month, service, currency in out["properties"]["rows"]:
-        months.setdefault(str(month)[:7], []).append((service, cost, currency))
+    for cost, month, service, meter, currency in out["properties"]["rows"]:
+        months.setdefault(str(month)[:7], []).append((service, meter, cost, currency))
     for month in sorted(months):
-        items = sorted(months[month], key=lambda x: -x[1])
-        print(f"{month}: {sum(c for _, c, _ in items):.2f} {items[0][2]}")
-        table(["service", "cost"], [[s, f"{c:.2f}"] for s, c, _ in items if c >= 0.005])
+        items = sorted(months[month], key=lambda x: -x[2])
+        print(f"{month}: {sum(i[2] for i in items):.2f} {items[0][3]}")
+        table(["service", "meter", "cost"],
+              [[s, m, f"{c:.2f}"] for s, m, c, _ in items if c >= 0.005])
         print()
     print("The whole resource group: dev and prod together.")
 
 
 COMMANDS = {"usage": cmd_usage, "latency": cmd_latency, "engine": cmd_engine,
-            "errors": cmd_errors, "warm": cmd_warm, "cost": cmd_cost}
+            "errors": cmd_errors, "warm": cmd_warm, "starts": cmd_starts, "cost": cmd_cost}
 
 
 def main():

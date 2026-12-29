@@ -82,6 +82,9 @@ for handler in logging.getLogger().handlers:
 # httpx/httpcore log full URLs — filter those loggers directly too
 for _lib in ('httpx', 'httpcore', 'telegram'):
     logging.getLogger(_lib).addFilter(_log_filter)
+# The Azure SDK logs every HTTP request and answer with all headers at INFO:
+# about 50 lines per storage call, which buries the bot's own lines.
+logging.getLogger('azure.core.pipeline.policies.http_logging_policy').setLevel(logging.WARNING)
 
 if AzureLogHandler:
     instrumentation_key = os.getenv("APPINSIGHTS_INSTRUMENTATIONKEY")

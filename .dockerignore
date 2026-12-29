@@ -10,3 +10,9 @@ __pycache__/
 *.pyc
 .env
 docs/
+
+# Assistant tooling and local notes
+.claude/
+.playwright-mcp/
+HANDOFF.md
+*.local.md

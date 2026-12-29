@@ -1,0 +1,99 @@
+# Yonchee bot: working notes for Claude
+
+A Telegram bot that reads documents aloud. A person sends a photo or a PDF, the bot
+recognises the text and answers with a voice message. It was built for a blind user, so
+the audio is the whole product: the listener cannot check it against the page. Text that
+is invented, dropped or read in the wrong language is the worst kind of bug here.
+
+The local file `HANDOFF.md` (not in git) holds the current state, open questions and the
+names of the test bots. Read it first.
+
+## How a request flows
+
+1. `app.py` gets the update through a webhook (python-telegram-bot).
+2. Azure Document Intelligence (`prebuilt-read`) reads the page. It is the main reader.
+3. `_rescue_reason` decides whether the page needs the second reader. The second reader
+   is Claude (`run_llm_ocr`, model in `LLM_OCR_MODEL`); it exists for scripts Azure Read
+   cannot read (Georgian, Armenian). Its text is used only when `_llm_text_accepted` agrees.
+4. The text is split by language (`_tidy_segments`), cleaned for listening
+   (`normalize_ocr_text`, `prepare_tts_text`) and sent to Azure Speech, which returns
+   Ogg/Opus, the format of Telegram voice messages. There is no ffmpeg step.
+5. `log_usage` writes one `UsageMetrics` trace to App Insights per request.
+
+## Layout
+
+- `app.py`: the whole bot. `feedback_ai.py`: the feedback digest (Claude).
+- `qa/`: tests and measuring tools. Not part of the image.
+- `tools/prod_stats.py`: read-only numbers from prod and dev (needs `az login`).
+- `.github/workflows/main.yml`: tests, image, deploy.
+- `docs/`: older design notes; `docs/DEPLOY.md` describes the first manual setup.
+
+## Branches and deploy
+
+- Work goes to `dev`. A push to `dev` runs the tests and deploys the dev bot.
+- Prod changes only through a pull request `dev -> main`, and only the owner merges it.
+  Never push to `main`, never merge the PR.
+- Dev and prod are two Container Apps (`yonchee-bot-dev`, `yonchee-bot-prod`) that scale
+  to zero. They share the Azure Read and Speech resources, the storage account (rows are
+  split by `PartitionKey` = environment) and App Insights (filter by `bot_env`).
+
+## Commands
+
+```
+.venv/Scripts/python.exe qa/test_normalize.py        # each test file runs on its own
+.venv/Scripts/python.exe qa/test_segment.py
+.venv/Scripts/python.exe qa/test_ink_scan.py
+.venv/Scripts/python.exe qa/test_extract_rescue.py
+.venv/Scripts/python.exe qa/test_llm_ocr.py
+python tools/prod_stats.py engine  --days 3          # Azure Read vs Claude, per day
+python tools/prod_stats.py latency --days 3          # processing time and waiting time
+python tools/prod_stats.py errors  --env dev
+python tools/prod_stats.py starts                    # cold starts: image size, pull time
+python tools/prod_stats.py warm                      # replica hours against the free grant
+python tools/prod_stats.py cost                      # the bill by meter
+```
+
+The tests are offline: they import `app.py` and replace every outside call.
+
+## Checking a change
+
+1. Offline tests.
+2. Push to `dev`, wait for the run (`gh run watch`), check the revision and the log line
+   `Bot @... is up (env=dev)`. The skill `deploy-check` has the steps.
+3. Send real pages to the dev bot from the test Telegram account (skill `telegram-e2e`)
+   and compare with the last run: language label, voice length, number of messages, time.
+4. `python tools/prod_stats.py errors --env dev`.
+5. Before a pull request: the `code-critic` agent on the diff, then fix or reject each
+   finding.
+
+## Rules
+
+- **Secrets.** Never open, print or search inside `.env`. Name variables, never values.
+  Say the same in every prompt for a subagent: one critic once printed a key into its
+  transcript after a repo-wide search.
+- **Private data.** The repository is public. Template photos and their reference texts
+  stay on the owner's machine (`qa/corpus/images/`, `qa/corpus/expected.local/`).
+  Telegram ids, the dev bot's name and the test account's name never go into git.
+- **Money.** Calls to paid APIs for measurements need a cost estimate and the owner's yes.
+  Prices and limits for Claude models come from the docs, not from memory.
+- **Azure.** Prod resources and anything shared change only after the owner agrees to the
+  exact command. Settings that the workflow sets travel with the pull request.
+
+## Things that have gone wrong before
+
+- **A check that looked at pixels sent good pages to the second reader for six months.**
+  Any change to `_rescue_reason`, `_page_text_cells` or `_llm_text_accepted` must be run on
+  real photos (`qa/ink_bench.py`), not only on clean scans.
+- **Russian and Ukrainian** share an alphabet. Letters decide (`_cyrillic_evidence`), and
+  one stray fragment must not switch the voice.
+- **Handlers are async, the SDKs are not.** A blocking call inside a handler stalls the
+  bot and Telegram sends the update again. Use `asyncio.to_thread`.
+- **Interface texts exist in 8 languages** (`MESSAGES`). A new key goes into each.
+- **Some settings are set by hand on the Container Apps and are not in the workflow:**
+  `ADMIN_USER_IDS`, `OCR_FALLBACK`, `FREE_DAILY_LIMIT` (dev). A deploy keeps them. A
+  variable that exists only on dev does not exist on prod.
+- **`az containerapp update` cannot set the cooldown** but keeps the value it finds. A
+  direct change to the app template needs a new `revisionSuffix`, or it fails.
+- **The image has one system package**, `libasound2`, which the Speech library loads on
+  start. The workflow checks that the bot loads inside the image before it pushes it.
+- **Azure allows one free Speech resource per subscription**, and another project has it.
