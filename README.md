@@ -15,7 +15,7 @@ Yonchee Bot is a Telegram bot designed to assist vision-impaired individuals by 
 
 ## Architecture
 
-- **Runtime:** Azure Container Apps, running in **webhook mode** with **scale-to-zero** (`min-replicas 0`). The container sleeps when idle and wakes on the first incoming Telegram update (~10–15 s cold start), which keeps idle cost near zero.
+- **Runtime:** Azure Container Apps, running in **webhook mode** with **scale-to-zero** (`min-replicas 0`). The container sleeps when idle and wakes on the first incoming Telegram update (the cold start takes about half a minute, sometimes up to a minute), which keeps idle cost near zero. After a request the prod container stays up for an hour, so the next pages are answered right away.
 - **Environments:** two independent bots/containers — `yonchee-bot-dev` (deployed from the `dev` branch) and `yonchee-bot-prod` (deployed from `main`). Test on dev, then PR to `main`.
 - **Observability:** both environments emit structured usage telemetry to a shared Application Insights resource, visualized in one filterable Workbook. See [docs/usage-dashboard.md](docs/usage-dashboard.md).
 
@@ -71,14 +71,14 @@ We use GitHub Actions for CI/CD automation.
 On every push to `dev` or `main` ([.github/workflows/main.yml](.github/workflows/main.yml)):
 
 1. **Runs the offline tests** (`qa/test_*.py`). A failed test stops the deploy.
-2. **Builds the Docker image**, checks that the bot loads inside it, and pushes it to GitHub Container Registry (`ghcr.io/<owner>/yonchee-bot`, tags `:dev` / `:prod` and one tag per run) and to the Azure registry.
-3. **Deploys to the matching Azure Container App** — enables external ingress, sets `min-replicas 0` (scale-to-zero) and one replica at most, and forces a new revision via `--revision-suffix run-<run_number>`. After a request the container stays up for 5 minutes on dev and for an hour on prod, so the next page is answered without a cold start.
+2. **Builds the Docker image**, checks that the bot loads inside it, and pushes it to the Azure registry and to GitHub Container Registry (`ghcr.io/<owner>/yonchee-bot`) under one tag per run (`dev-<run>` / `prod-<run>`). Every revision points at its own image, so an older revision still runs the older code.
+3. **Deploys to the matching Azure Container App** — enables external ingress, sets `min-replicas 0` (scale-to-zero) and one replica at most, and forces a new revision via `--revision-suffix run-<run_number>-<attempt>`. After a request the container stays up for 5 minutes on dev and for an hour on prod, so the next page is answered without a cold start.
 4. **Registers the Telegram webhook** for that bot (with `secret_token`)
 5. **All credentials are managed via GitHub Actions secrets** (per-environment, e.g. `TELEGRAM_API_TOKEN_DEV` / `TELEGRAM_API_TOKEN_PROD`, `WEBHOOK_SECRET_DEV` / `WEBHOOK_SECRET_PROD`)
 
 > Note: `paths-ignore` skips builds for `**/*.md`, `docs/**` and `.claude/**`, so documentation changes never trigger a deploy.
 
-> Registries: dev is deployed from GitHub Container Registry once its package is public (the Container App pulls without a password); until then, and for prod, the image comes from the Azure registry. `python tools/prod_stats.py starts` shows the image size and the pull time of every cold start.
+> Registries: dev is deployed from GitHub Container Registry when this run's image can be pulled from it without a password (the package is public); otherwise, and for prod, the image comes from the Azure registry. `python tools/prod_stats.py starts` shows the image size and the pull time of every cold start.
 
 See [docs/DEPLOY.md](docs/DEPLOY.md) for full details, including:
 - Manual deployment steps

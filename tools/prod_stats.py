@@ -284,12 +284,27 @@ def cold_starts(env, days):
         elif reason == "ContainerStarted":
             one.setdefault("started", when)
         elif reason == "PulledImage":
-            m = re.search(r'image "([^"]+)" in ([0-9.]+)(ms|s)\. Image size: (\d+) bytes', log)
-            if m:
+            one["pull_log"] = log
+            m = re.search(r'image "([^"]+)" in (\S+?)\.? Image size: (\d+) bytes', log)
+            seconds = _go_seconds(m.group(2)) if m else None
+            if seconds is not None:
                 one["image"] = m.group(1)
-                one["pull_s"] = float(m.group(2)) / (1000 if m.group(3) == "ms" else 1)
-                one["image_mb"] = int(m.group(4)) / 1e6
+                one["pull_s"] = seconds
+                one["image_mb"] = int(m.group(3)) / 1e6
     return [s for s in starts.values() if "started" in s]
+
+
+def _go_seconds(text):
+    """Seconds from a duration the way Kubernetes prints it: 850ms, 12.4s, 1m2.5s,
+    1h0m3s. None when the text is something else."""
+    parts = re.findall(r"([0-9.]+)(h|ms|m|s)", text)
+    if not parts or "".join(n + u for n, u in parts) != text:
+        return None
+    unit = {"h": 3600, "m": 60, "s": 1, "ms": 0.001}
+    try:
+        return sum(float(n) * unit[u] for n, u in parts)
+    except ValueError:
+        return None
 
 
 def cmd_starts(env, days):
@@ -303,7 +318,8 @@ def cmd_starts(env, days):
         s["registry"], s["total_s"] = registry, total
         rows.append([s["started"].strftime("%Y-%m-%d %H:%M"), revision, registry,
                      f"{s['image_mb']:.0f}" if "image_mb" in s else "",
-                     f"{s['pull_s']:.1f}" if "pull_s" in s else "cached",
+                     f"{s['pull_s']:.1f}" if "pull_s" in s
+                     else "unparsed" if "pull_log" in s else "cached",
                      f"{total:.0f}" if total is not None else ""])
     table(["started_utc", "revision", "registry", "image_mb", "pull_s", "node_to_start_s"], rows)
     print()
@@ -312,8 +328,13 @@ def cmd_starts(env, days):
         pulls = [s["pull_s"] for s in mine if "pull_s" in s]
         totals = [s["total_s"] for s in mine if s["total_s"] is not None]
         if pulls:
+            to_start = f"{_median(totals):.0f} s" if totals else "unknown"
             print(f"{registry}: {len(mine)} starts, image pull median {_median(pulls):.1f} s "
-                  f"(max {max(pulls):.1f}), node to container start median {_median(totals):.0f} s")
+                  f"(max {max(pulls):.1f}), node to container start median {to_start}")
+    unparsed = sum(1 for s in starts if "pull_log" in s and "pull_s" not in s)
+    if unparsed:
+        print(f"{unparsed} pull line(s) were not understood and are left out of the medians: "
+              "look at them before trusting the numbers.")
     print("node_to_start = from the replica getting a node to the container starting; the "
           "request has waited a few seconds more before that, and the bot needs 1-2 s to come up. "
           "`latency` shows the whole wait as queue.")

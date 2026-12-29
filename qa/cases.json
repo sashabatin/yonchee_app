@@ -85,14 +85,14 @@
       "file": "images/ka1.png",
       "expected_lang": null,
       "pinned_lang": "ka",
-      "notes": "Georgian: routed to Tesseract fallback (Azure can't extract). Needs tesseract-ocr-kat + poppler installed. Detection N/A on the fallback path; add expected_text for CER."
+      "notes": "Georgian: Azure Read cannot extract it, so the page goes to the second reader (Claude, run_llm_ocr). Detection N/A on that path; add expected_text for CER."
     },
     {
       "id": "am1",
       "file": "images/am1.png",
       "expected_lang": null,
       "pinned_lang": "hy",
-      "notes": "Armenian: routed to Tesseract fallback. Needs tesseract-ocr-hye installed. Detection N/A on the fallback path; add expected_text for CER."
+      "notes": "Armenian: Azure Read cannot extract it, so the page goes to the second reader (Claude, run_llm_ocr). Detection N/A on that path; add expected_text for CER."
     },
 
     {

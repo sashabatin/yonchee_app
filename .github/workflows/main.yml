@@ -23,6 +23,13 @@ env:
   # GitHub's registry is free for a public repository. The Azure registry
   # (ACR, $6.40 a month) stays as the second copy until prod has moved too.
   GHCR_IMAGE: ghcr.io/${{ github.repository_owner }}/yonchee-bot
+  # Every run gets its own image tag and every revision points at its own
+  # image, so an older revision still runs the older code. The moving tags
+  # `:dev` and `:prod` are no longer pushed: a container that starts pulls its
+  # tag again, and a moving tag would hand new code to an old revision.
+  RUN_TAG: ${{ github.ref == 'refs/heads/main' && 'prod' || 'dev' }}-${{ github.run_number }}
+  # A re-run of a failed job must not reuse a revision name.
+  SUFFIX: run-${{ github.run_number }}-${{ github.run_attempt }}
   # Container Apps API version that knows scale.cooldownPeriod.
   ACA_API: '2025-07-01'
 
@@ -63,22 +70,22 @@ jobs:
     permissions:
       contents: read
       packages: write
-    env:
-      TAG: ${{ github.ref == 'refs/heads/main' && 'prod' || 'dev' }}
     steps:
       - uses: actions/checkout@v7
 
       - name: Build the image
         run: |
           docker build \
-            -t "$GHCR_IMAGE:$TAG" \
-            -t "$GHCR_IMAGE:$TAG-${{ github.run_number }}" \
-            -t "${{ secrets.ACR_LOGIN_SERVER }}/yonchee-bot:$TAG" \
+            -t "$GHCR_IMAGE:$RUN_TAG" \
+            -t "${{ secrets.ACR_LOGIN_SERVER }}/yonchee-bot:$RUN_TAG" \
             .
-          docker image inspect "$GHCR_IMAGE:$TAG" --format 'image size: {{.Size}} bytes'
+          docker image inspect "$GHCR_IMAGE:$RUN_TAG" --format 'image size: {{.Size}} bytes'
 
-      # The image has no system packages besides what the speech library loads,
-      # so a missing one shows here and not on the first request after a deploy.
+      # The image has one system package, so a missing library shows here and
+      # not on the first request after a deploy. Creating the synthesizer loads
+      # the audio parts of the speech library, which a plain import does not.
+      # It does not prove that speech works: only a page sent to the deployed
+      # bot does (key, network, certificates).
       - name: Check that the bot loads inside the image
         run: |
           docker run --rm \
@@ -88,8 +95,15 @@ jobs:
             -e AZURE_REGION=northeurope \
             -e TELEGRAM_API_TOKEN=ci-dummy-token \
             -e BOT_ENV=qa \
-            "$GHCR_IMAGE:$TAG" \
-            python -c "import app, fitz, PIL, anthropic; print('bot modules load')"
+            "$GHCR_IMAGE:$RUN_TAG" \
+            python -c "
+          import os, tempfile
+          import app, fitz, PIL, anthropic
+          from azure.cognitiveservices.speech import SpeechSynthesizer, AudioConfig
+          out = os.path.join(tempfile.mkdtemp(), 'check.ogg')
+          SpeechSynthesizer(speech_config=app.speech_config, audio_config=AudioConfig(filename=out))
+          print('the bot and the speech synthesizer load')
+          "
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v4
@@ -107,6 +121,8 @@ jobs:
 
       # A registry sometimes refuses a push that works a moment later (GitHub's
       # did on the very first push, while it was creating the package).
+      # The Azure registry goes first and must succeed: prod deploys from it.
+      # A failed push to GitHub's registry only makes dev fall back to Azure's.
       - name: Push the image
         run: |
           push() {
@@ -117,9 +133,9 @@ jobs:
             done
             return 1
           }
-          push "$GHCR_IMAGE:$TAG-${{ github.run_number }}"
-          push "$GHCR_IMAGE:$TAG"
-          push "${{ secrets.ACR_LOGIN_SERVER }}/yonchee-bot:$TAG"
+          push "${{ secrets.ACR_LOGIN_SERVER }}/yonchee-bot:$RUN_TAG"
+          push "$GHCR_IMAGE:$RUN_TAG" \
+            || echo "::warning::The push to GitHub's registry failed; the deploy uses the Azure registry."
 
   deploy-dev:
     if: github.ref == 'refs/heads/dev'
@@ -142,12 +158,12 @@ jobs:
       # visibility). Until then the deploy keeps using the Azure registry.
       - name: Pick the registry (dev)
         run: |
-          IMAGE="$GHCR_IMAGE:dev-${{ github.run_number }}"
+          IMAGE="$GHCR_IMAGE:$RUN_TAG"
           if docker manifest inspect "$IMAGE" > /dev/null 2>&1; then
             echo "Deploying from GitHub Container Registry."
           else
-            echo "::warning::The GHCR package is not public, deploying from the Azure registry."
-            IMAGE="${{ secrets.ACR_LOGIN_SERVER }}/yonchee-bot:dev"
+            echo "::warning::This run's image cannot be pulled from GitHub's registry without a password, deploying from the Azure registry."
+            IMAGE="${{ secrets.ACR_LOGIN_SERVER }}/yonchee-bot:$RUN_TAG"
           fi
           echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
 
@@ -182,34 +198,13 @@ jobs:
               azure-storage-connection-string="${{ secrets.AZURE_STORAGE_CONNECTION_STRING }}" \
               anthropic-api-key="${{ secrets.ANTHROPIC_API_KEY }}" > /dev/null
 
-      # `az containerapp update` has no option for the cooldown, but keeps the
-      # value it finds, so it is set here first and only when it differs.
-      - name: Set how long the container stays up after a request (dev)
-        run: |
-          ID=$(az containerapp show --name "$APP" \
-            --resource-group ${{ secrets.AZURE_RESOURCE_GROUP }} --query id -o tsv)
-          URL="https://management.azure.com${ID}?api-version=${ACA_API}"
-          HAVE=$(az rest --method get --url "$URL" \
-            --query properties.template.scale.cooldownPeriod -o tsv)
-          echo "cooldown: have ${HAVE:-none}, want $COOLDOWN"
-          if [ "$HAVE" != "$COOLDOWN" ]; then
-            az rest --method patch --url "$URL" --body "{\"properties\":{\"template\":{\"revisionSuffix\":\"run-${{ github.run_number }}-scale\",\"scale\":{\"cooldownPeriod\":$COOLDOWN}}}}" > /dev/null
-            for i in $(seq 1 24); do
-              STATE=$(az rest --method get --url "$URL" --query properties.provisioningState -o tsv)
-              [ "$STATE" = "Succeeded" ] && break
-              [ "$STATE" = "Failed" ] && { echo "Setting the cooldown failed."; exit 1; }
-              sleep 5
-            done
-            [ "$STATE" = "Succeeded" ] || { echo "Setting the cooldown did not finish in 2 minutes."; exit 1; }
-          fi
-
       - name: Deploy to Azure Container App (dev)
         run: |
           az containerapp update \
             --name "$APP" \
             --resource-group ${{ secrets.AZURE_RESOURCE_GROUP }} \
             --image "$IMAGE" \
-            --revision-suffix run-${{ github.run_number }} \
+            --revision-suffix "$SUFFIX" \
             --min-replicas 0 \
             --max-replicas 1 \
             --set-env-vars \
@@ -233,6 +228,38 @@ jobs:
             -d "secret_token=${{ secrets.WEBHOOK_SECRET_DEV }}" \
             | tee /dev/stderr | grep -q '"ok":true'
 
+      # Last, and allowed to fail: the release above is complete without it.
+      # `az containerapp update` has no option for the cooldown but keeps the
+      # value it finds, so this changes something only when the value differs
+      # (in practice once). The change makes one more revision of the same image.
+      - name: Set how long the container stays up after a request (dev)
+        continue-on-error: true
+        run: |
+          ID=$(az containerapp show --name "$APP" \
+            --resource-group ${{ secrets.AZURE_RESOURCE_GROUP }} --query id -o tsv)
+          URL="https://management.azure.com${ID}?api-version=${ACA_API}"
+          HAVE=$(az rest --method get --url "$URL" \
+            --query properties.template.scale.cooldownPeriod -o tsv)
+          echo "cooldown: have ${HAVE:-none}, want $COOLDOWN"
+          if [ "$HAVE" = "$COOLDOWN" ]; then
+            exit 0
+          fi
+          az rest --method patch --url "$URL" --body "{\"properties\":{\"template\":{\"revisionSuffix\":\"${SUFFIX}-scale\",\"scale\":{\"cooldownPeriod\":$COOLDOWN}}}}" > /dev/null
+          # The answer right after the request can still be the old "Succeeded",
+          # so wait first and accept only the new value together with the state.
+          STATE=unknown
+          for i in $(seq 1 30); do
+            sleep 5
+            STATE=$(az rest --method get --url "$URL" --query "join(' ', [properties.provisioningState, to_string(properties.template.scale.cooldownPeriod)])" -o tsv || echo unknown)
+            if [ "$STATE" = "Succeeded $COOLDOWN" ]; then
+              echo "The container now stays up for $COOLDOWN s after a request."
+              exit 0
+            fi
+            case "$STATE" in Failed*) break ;; esac
+          done
+          echo "::warning::Setting the cooldown to $COOLDOWN s ended as '$STATE'; the bot keeps running, check its revisions."
+          exit 1
+
   deploy-prod:
     if: github.ref == 'refs/heads/main'
     needs: build-and-push
@@ -242,8 +269,9 @@ jobs:
     env:
       APP: yonchee-bot-prod
       # An hour: the person who sends one page usually sends the next within the
-      # hour, and a cold start costs them 25-45 seconds. The replica hours are
-      # free up to about 100 a month (tools/prod_stats.py warm shows the count).
+      # hour, and a cold start makes them wait about half a minute, sometimes a
+      # minute. Replica hours are free up to about 100 a month for the whole
+      # subscription (tools/prod_stats.py warm shows the count).
       COOLDOWN: '3600'
     steps:
       - name: Azure Login
@@ -254,7 +282,7 @@ jobs:
       # Prod stays on the Azure registry until dev has run from GitHub's one
       # and its cold start is measured to be no slower.
       - name: Pick the registry (prod)
-        run: echo "IMAGE=${{ secrets.ACR_LOGIN_SERVER }}/yonchee-bot:prod" >> "$GITHUB_ENV"
+        run: echo "IMAGE=${{ secrets.ACR_LOGIN_SERVER }}/yonchee-bot:$RUN_TAG" >> "$GITHUB_ENV"
 
       - name: Enable external ingress and get webhook URL (prod)
         run: |
@@ -287,32 +315,13 @@ jobs:
               azure-storage-connection-string="${{ secrets.AZURE_STORAGE_CONNECTION_STRING }}" \
               anthropic-api-key="${{ secrets.ANTHROPIC_API_KEY }}" > /dev/null
 
-      - name: Set how long the container stays up after a request (prod)
-        run: |
-          ID=$(az containerapp show --name "$APP" \
-            --resource-group ${{ secrets.AZURE_RESOURCE_GROUP }} --query id -o tsv)
-          URL="https://management.azure.com${ID}?api-version=${ACA_API}"
-          HAVE=$(az rest --method get --url "$URL" \
-            --query properties.template.scale.cooldownPeriod -o tsv)
-          echo "cooldown: have ${HAVE:-none}, want $COOLDOWN"
-          if [ "$HAVE" != "$COOLDOWN" ]; then
-            az rest --method patch --url "$URL" --body "{\"properties\":{\"template\":{\"revisionSuffix\":\"run-${{ github.run_number }}-scale\",\"scale\":{\"cooldownPeriod\":$COOLDOWN}}}}" > /dev/null
-            for i in $(seq 1 24); do
-              STATE=$(az rest --method get --url "$URL" --query properties.provisioningState -o tsv)
-              [ "$STATE" = "Succeeded" ] && break
-              [ "$STATE" = "Failed" ] && { echo "Setting the cooldown failed."; exit 1; }
-              sleep 5
-            done
-            [ "$STATE" = "Succeeded" ] || { echo "Setting the cooldown did not finish in 2 minutes."; exit 1; }
-          fi
-
       - name: Deploy to Azure Container App (prod)
         run: |
           az containerapp update \
             --name "$APP" \
             --resource-group ${{ secrets.AZURE_RESOURCE_GROUP }} \
             --image "$IMAGE" \
-            --revision-suffix run-${{ github.run_number }} \
+            --revision-suffix "$SUFFIX" \
             --min-replicas 0 \
             --max-replicas 1 \
             --set-env-vars \
@@ -335,3 +344,35 @@ jobs:
             -d "url=${{ env.WEBHOOK_URL }}/${{ secrets.TELEGRAM_API_TOKEN_PROD }}" \
             -d "secret_token=${{ secrets.WEBHOOK_SECRET_PROD }}" \
             | tee /dev/stderr | grep -q '"ok":true'
+
+      # Last, and allowed to fail: the release above is complete without it.
+      # `az containerapp update` has no option for the cooldown but keeps the
+      # value it finds, so this changes something only when the value differs
+      # (in practice once). The change makes one more revision of the same image.
+      - name: Set how long the container stays up after a request (prod)
+        continue-on-error: true
+        run: |
+          ID=$(az containerapp show --name "$APP" \
+            --resource-group ${{ secrets.AZURE_RESOURCE_GROUP }} --query id -o tsv)
+          URL="https://management.azure.com${ID}?api-version=${ACA_API}"
+          HAVE=$(az rest --method get --url "$URL" \
+            --query properties.template.scale.cooldownPeriod -o tsv)
+          echo "cooldown: have ${HAVE:-none}, want $COOLDOWN"
+          if [ "$HAVE" = "$COOLDOWN" ]; then
+            exit 0
+          fi
+          az rest --method patch --url "$URL" --body "{\"properties\":{\"template\":{\"revisionSuffix\":\"${SUFFIX}-scale\",\"scale\":{\"cooldownPeriod\":$COOLDOWN}}}}" > /dev/null
+          # The answer right after the request can still be the old "Succeeded",
+          # so wait first and accept only the new value together with the state.
+          STATE=unknown
+          for i in $(seq 1 30); do
+            sleep 5
+            STATE=$(az rest --method get --url "$URL" --query "join(' ', [properties.provisioningState, to_string(properties.template.scale.cooldownPeriod)])" -o tsv || echo unknown)
+            if [ "$STATE" = "Succeeded $COOLDOWN" ]; then
+              echo "The container now stays up for $COOLDOWN s after a request."
+              exit 0
+            fi
+            case "$STATE" in Failed*) break ;; esac
+          done
+          echo "::warning::Setting the cooldown to $COOLDOWN s ended as '$STATE'; the bot keeps running, check its revisions."
+          exit 1

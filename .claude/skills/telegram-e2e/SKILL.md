@@ -33,10 +33,18 @@ Speech. It is the only check that sees what the listener gets.
 3. For each page: `browser_run_code_unsafe` with
    `filename: .claude/skills/telegram-e2e/scripts/send_wait_next.js` (the first call only
    opens the file chooser), then `browser_file_upload` with the absolute path, then the
-   script again. It returns the seconds until the voice message, the bot's messages and
-   buttons, and opens the chooser for the next page.
-4. After the last page cancel the open chooser (`browser_file_upload` without paths) and
-   close the browser. Open the browser once per run, not once per page.
+   script again. The second call sends the page, waits for the voice message and opens
+   the chooser for the next page. The tool shows no return value while a chooser is open,
+   so the script keeps every answer in the page.
+   - A PDF goes through the "Document" chooser: before the script call that opens the
+     chooser for it, run `browser_evaluate` with `() => { window.__nextKind = 'doc'; }`,
+     and set it back to `'photo'` afterwards.
+   - Several photos in one `browser_file_upload` are sent as an album; the bot answers
+     them one after another.
+4. After the last page cancel the open chooser (`browser_file_upload` without paths),
+   read the answers with `browser_evaluate`: `() => window.__results` (seconds until the
+   voice message, the bot's messages, buttons; one entry per page), and close the
+   browser. Open the browser once per run, not once per page.
 5. Read the server side: `python tools/prod_stats.py engine --env dev --days 1` and
    `errors --env dev --days 1`.
 

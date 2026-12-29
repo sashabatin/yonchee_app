@@ -94,6 +94,13 @@ The tests are offline: they import `app.py` and replace every outside call.
   variable that exists only on dev does not exist on prod.
 - **`az containerapp update` cannot set the cooldown** but keeps the value it finds. A
   direct change to the app template needs a new `revisionSuffix`, or it fails.
-- **The image has one system package**, `libasound2`, which the Speech library loads on
-  start. The workflow checks that the bot loads inside the image before it pushes it.
+- **A container that starts pulls its image tag again.** With a moving tag (`:prod`) an
+  old revision silently got new code, and a failed deploy did not leave prod on the old
+  one. Images are tagged per run (`prod-<run>`), and each revision keeps its own tag.
+- **The image has one system package**, `libasound2`, for the Speech library. The
+  workflow creates the bot and a synthesizer inside the image before it pushes it; that
+  catches a missing library, not a bad key or network. Only a page sent to the deployed
+  bot proves that speech works.
+- **The first answer after idle takes about half a minute, sometimes a minute** (the
+  container has to start). The help text promises "up to a minute"; keep the two in step.
 - **Azure allows one free Speech resource per subscription**, and another project has it.

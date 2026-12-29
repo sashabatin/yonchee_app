@@ -21,7 +21,8 @@ is healthy, takes the traffic and has logged its start line.
    `Check that the bot loads inside the image` step means a missing package.
 2. The revision (`<env>` is `dev` or `prod`):
    `az containerapp revision list -n yonchee-bot-<env> -g younchee-bot-rg --query "[].{name:name,traffic:properties.trafficWeight,health:properties.healthState,image:properties.template.containers[0].image}" -o table`
-   The newest `run-<number>` must be Healthy with traffic 100.
+   The newest revision (`run-<run number>-<attempt>`, or the same with `-scale` after a
+   change of the cooldown) must be Healthy with traffic 100.
 3. The start line: `az containerapp logs show -n yonchee-bot-<env> -g younchee-bot-rg --tail 80 --format text`
    and look for `Bot @... is up (env=<env>)`. Mask the bot token if you quote log lines:
    the Telegram library logs request URLs.
@@ -35,3 +36,8 @@ is healthy, takes the traffic and has logged its start line.
 
 Report what was checked and what was not. If the run is green but the revision is not
 healthy, say so first: the previous revision is still the one answering.
+
+Going back: every revision made by this workflow points at its own image tag
+(`dev-<run>`, `prod-<run>`), so activating an older revision brings back the older code.
+Revisions from before 2026-12-30 point at the moving tags `:dev` and `:prod`, which are
+no longer pushed and stay on the last image of that time.
