@@ -15,7 +15,7 @@
 | Хранилище пользователей | Azure Table Storage | northeurope |
 | Compute | Azure Container Apps (0.25 vCPU / 0.5 GiB, min=0 max=2) | northeurope |
 | Телеметрия | Azure Application Insights | northeurope |
-| Деплой | GitHub Actions → ACR → Container Apps | — |
+| Деплой | GitHub Actions → GitHub Container Registry → Container Apps | — |
 
 ### Архитектурная особенность, критичная для роста
 Весь pipeline (OCR → lang detect → TTS → Telegram) выполняется **синхронно внутри Telegram message handler-а**. При небольшой аудитории это нормально, но становится узким местом при конкуренции >20–30 одновременных пользователей.

@@ -81,11 +81,7 @@ On every push to `dev` or `main` ([.github/workflows/main.yml](.github/workflows
 
 > Registry: dev and prod both run from GitHub Container Registry. The Container Apps pull the image without a password, so the package has to stay public; each deploy checks this first and stops if the image cannot be read. `python tools/prod_stats.py starts` shows the image size and the pull time of every cold start.
 
-See [docs/DEPLOY.md](docs/DEPLOY.md) for full details, including:
-- Manual deployment steps
-- CI/CD workflow example
-- Multi-environment (dev/main) setup
-- Best practices and troubleshooting
+[docs/DEPLOY.md](docs/DEPLOY.md) describes the first manual setup (with a private Azure registry, which is no longer used): creating the Container Apps, their secrets and environment variables, and troubleshooting. The workflow file is the source for what runs today.
 
 ---
 

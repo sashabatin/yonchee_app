@@ -102,8 +102,10 @@ The tests are offline: they import `app.py` and replace every outside call.
   one. Images are tagged per run (`prod-<run>`), and each revision keeps its own tag.
 - **The image lives only in GitHub's registry, and the package must stay public.** The
   Container Apps pull it without a password. A deploy checks that first and stops, but a
-  package made private between deploys shows only as a bot that does not wake up: the
-  next cold start cannot pull its image.
+  package made private between deploys shows only as a bot that does not wake up: a
+  cold start cannot pull its image (it may still work while a node has the image
+  cached). A deleted image version or an outage of the registry looks the same; there
+  is no second registry to fall back to.
 - **The image has one system package**, `libasound2`, for the Speech library. The
   workflow creates the bot and a synthesizer inside the image before it pushes it; that
   catches a missing library, not a bad key or network. Only a page sent to the deployed
