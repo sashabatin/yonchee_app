@@ -68,7 +68,9 @@ def main():
         out = OUT_DIR / (f"num-{lang}.ogg" if args.numbers else f"{lang}.ogg")
         t0 = time.monotonic()
         try:
-            res = app.synthesize_to_file(text, lang, str(out))
+            # The tier shows whether the free Speech resource answered: with a
+            # bad key or region there the paid one reads, and nothing else tells.
+            res, row["speech_tier"] = app.synthesize_with_tier(text, lang, str(out))
         except Exception as ex:
             row["error"] = f"{type(ex).__name__}: {ex}"
             results.append(row)
@@ -83,7 +85,7 @@ def main():
             if dur is not None:
                 row["audio_seconds"] = round(dur.total_seconds(), 2)
             print(f"  ✓ {lang}: {row['voice']}  {row.get('audio_seconds','?')}s  "
-                  f"{row['audio_bytes']}B  ({row['duration_ms']}ms)")
+                  f"{row['audio_bytes']}B  ({row['duration_ms']}ms, {row['speech_tier']} resource)")
         else:
             detail = getattr(getattr(res, "cancellation_details", None), "error_details", "")
             row["error"] = f"{res.reason}: {detail}"
@@ -92,6 +94,9 @@ def main():
 
     ok_n = sum(1 for r in results if r.get("ok"))
     print(f"\nSummary: {ok_n}/{len(results)} voices OK")
+    refused = [r["lang"] for r in results if r.get("speech_tier") == "fallback"]
+    if refused:
+        print(f"  The free Speech resource refused: {', '.join(refused)} (check its key and region)")
     bad = [r["lang"] for r in results if not r.get("ok")]
     if bad:
         print(f"  Failed: {', '.join(bad)}")

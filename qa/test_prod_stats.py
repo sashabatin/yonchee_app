@@ -35,6 +35,32 @@ def with_rows(rows):
     prod_stats.logs_kql = lambda query: rows
 
 
+def test_usage_counts_pages_without_a_tier_as_paid():
+    # Records written before the free Speech resource existed carry no tier, and
+    # they were all paid. The rule lives in the query, so the query is checked.
+    assert prod_stats.PAID_TIER == "tostring(d.speech_tier) != 'free'"
+    asked = []
+    saved = prod_stats.kql
+    prod_stats.kql = lambda query: asked.append(query) or [
+        ["2026-12-29", 4, 4, 0, 1, 9000, 9000, 0],
+        ["2026-12-30", 6, 5, 1, 1, 21000, 1000, 2],
+    ]
+    out = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out):
+            prod_stats.cmd_usage("prod", 2)
+    finally:
+        prod_stats.kql = saved
+    (query,) = asked
+    assert f"paid=sumif(toint(d.tts_chars), {prod_stats.PAID_TIER})" in query, query
+    assert "countif(tostring(d.speech_tier) == 'fallback')" in query, query
+    text = out.getvalue()
+    assert "paid_chars" in text and "free_refused" in text, text
+    assert "10 requests, 30000 characters" in text and "10000 of them on the paid resource" in text, text
+    assert "at least $0.15" in text, text
+    assert "refused 2 requests" in text, text
+
+
 def test_durations():
     cases = {"850ms": 0.85, "12.4s": 12.4, "7s": 7.0, "1m2.5s": 62.5, "2m0s": 120.0, "1h0m3s": 3603.0}
     for text, want in cases.items():

@@ -25,7 +25,7 @@ custom dimensions:
 | `language`      | Ukrainian / Russian / English                                  |
 | `ocr_pages`     | pages analyzed by Document Intelligence                        |
 | `tts_chars`     | characters synthesized by Speech                               |
-| `speech_tier`   | `free` or `paid`: the Speech resource that made the audio      |
+| `speech_tier`   | `free`, `paid`, or `fallback` (the free Speech resource refused, the paid one read) |
 | `file_type`     | `pdf` / `image`                                                |
 | `file_size_kb`  | uploaded file size in KB                                       |
 | `duration_ms`   | processing time (OCR+TTS+upload), excludes cold start          |

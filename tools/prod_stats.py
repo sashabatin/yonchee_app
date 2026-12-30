@@ -154,6 +154,7 @@ def table(headers, rows):
 # Neural voices on the paid (S0) Speech resource, per the Azure price list on
 # 2026-12-30. The free (F0) resource gives 0.5 million characters a month.
 SPEECH_USD_PER_MILLION_CHARS = 15
+PAID_TIER = "tostring(d.speech_tier) != 'free'"
 
 
 def usage_filter(env, days):
@@ -167,13 +168,20 @@ def cmd_usage(env, days):
                "failed=countif(tostring(d.status)=='failure'), users=dcount(tostring(d.user_id)), "
                "chars=sum(toint(d.tts_chars)), "
                # Rows written before the free resource existed carry no tier: they were paid.
-               "paid=sumif(toint(d.tts_chars), tostring(d.speech_tier) != 'free') "
+               f"paid=sumif(toint(d.tts_chars), {PAID_TIER}), "
+               # The free resource was asked and failed: its key, its region, or its limits.
+               "free_refused=countif(tostring(d.speech_tier) == 'fallback') "
                "by day=format_datetime(startofday(timestamp),'yyyy-MM-dd') | order by day asc")
-    table(["day", "requests", "ok", "failed", "users", "tts_chars", "paid_chars"], rows)
+    table(["day", "requests", "ok", "failed", "users", "tts_chars", "paid_chars", "free_refused"], rows)
     chars, paid = sum(r[5] or 0 for r in rows), sum(r[6] or 0 for r in rows)
+    refused = sum(r[7] or 0 for r in rows)
     print(f"\ntotal: {sum(r[1] for r in rows)} requests, {chars} characters "
           f"to speech in {days} days ({env}), {paid} of them on the paid resource "
-          f"(about ${paid * SPEECH_USD_PER_MILLION_CHARS / 1e6:.2f})")
+          f"(at least ${paid * SPEECH_USD_PER_MILLION_CHARS / 1e6:.2f}: Azure counts the "
+          f"characters of the cleaned text, and `cost` has the bill)")
+    if refused:
+        print(f"the free Speech resource refused {refused} requests: look for "
+              f"'The free Speech resource failed' in the container log")
 
 
 def cmd_latency(env, days):

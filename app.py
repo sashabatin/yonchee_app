@@ -629,8 +629,9 @@ def log_usage(user_id: int, status: str, reason: str = None, language: str = Non
     went unnoticed for six months. voices is how many TTS voices read the page,
     queue_ms how long the message waited before we started (cold start, or an
     earlier update still in work), and media_group marks a photo sent in an album.
-    speech_tier (free|paid) is the Speech resource that made the audio: the paid
-    share is what the month costs.
+    speech_tier (free|paid|fallback) is the Speech resource that made the audio,
+    see synthesize_with_tier: everything but "free" is what the month costs, and
+    "fallback" counts the requests that the free resource refused.
     """
     dims = {
         "bot_env": BOT_ENV,
@@ -2602,8 +2603,12 @@ def synthesize_with_tier(text: str, locale2: str, out_path: str, segments=None):
     """Synthesize `text` to an Ogg/Opus file at out_path (the format Telegram
     voice messages use, see _make_speech_config) with the voice for locale2
     (English fallback). Returns (result, tier): the Azure SpeechSynthesisResult,
-    so callers can inspect result.reason / cancellation_details, and "free" or
-    "paid", the Speech resource that answered.
+    so callers can inspect result.reason / cancellation_details, and the Speech
+    resource that answered:
+      "free"      the free resource read the text;
+      "paid"      the paid resource read it (there is no free one, or it rests);
+      "fallback"  the free resource was asked for this text and failed, then
+                  the paid one was asked.
 
     `segments` (list of (locale2, text)) renders a multilingual page with one
     voice per span; when None, the whole text is read with the locale2 voice.
@@ -2611,7 +2616,12 @@ def synthesize_with_tier(text: str, locale2: str, out_path: str, segments=None):
     The free resource is asked first when there is one. Whatever goes wrong
     there (the month's allowance is used up, more than 20 requests in a minute,
     a bad key, the network), the paid resource reads the same text, so the
-    listener gets the audio either way."""
+    listener gets the audio either way.
+
+    Nothing here limits how long the free attempt may take. The Speech SDK ends
+    a synthesis that stops sending audio (PropertyId.SpeechSynthesis_
+    FrameTimeoutInterval: at least 10 seconds without a frame), and the log line
+    below says how long the failed attempt took."""
     global _free_speech_paused_until
     dom = VOICE_MAP.get(locale2) or VOICE_MAP["en"]
     if segments and len(segments) > 1:
@@ -2626,6 +2636,7 @@ def synthesize_with_tier(text: str, locale2: str, out_path: str, segments=None):
 """
     free_failure = None
     if free_speech_config is not None and time.monotonic() >= _free_speech_paused_until:
+        started = time.monotonic()
         try:
             result = _speak(free_speech_config, ssml, out_path)
             if result.reason == ResultReason.SynthesizingAudioCompleted:
@@ -2633,22 +2644,30 @@ def synthesize_with_tier(text: str, locale2: str, out_path: str, segments=None):
             free_failure = _synthesis_failure_text(result)
         except Exception as ex:
             free_failure = repr(ex)
+        free_failure += f", after {time.monotonic() - started:.1f} s"
         remove_temp_file(out_path)      # half an audio file must not survive
 
-    result = _speak(speech_config, ssml, out_path)
-    if free_failure is not None:
-        if result.reason == ResultReason.SynthesizingAudioCompleted:
-            # The paid resource read the same text, so the fault was the free
-            # one's. When both fail it is the text or the service, and a pause
-            # would only move pages to the paid resource for nothing.
-            _free_speech_paused_until = time.monotonic() + FREE_SPEECH_PAUSE_S
-            logger.warning("The free Speech resource failed (%s); the paid one read the text "
-                           "and takes the requests of the next %d s.",
-                           free_failure, FREE_SPEECH_PAUSE_S)
-        else:
-            logger.warning("The free Speech resource failed (%s), and the paid one failed too.",
-                           free_failure)
-    return result, "paid"
+    if free_failure is None:
+        return _speak(speech_config, ssml, out_path), "paid"
+
+    try:
+        result = _speak(speech_config, ssml, out_path)
+    except Exception:
+        logger.warning("The free Speech resource failed (%s), and the paid one raised an error.",
+                       free_failure)
+        raise
+    if result.reason == ResultReason.SynthesizingAudioCompleted:
+        # The paid resource read the same text, so the fault was the free one's.
+        # When both fail it is the text or the service, and a pause would only
+        # move pages to the paid resource for nothing.
+        _free_speech_paused_until = time.monotonic() + FREE_SPEECH_PAUSE_S
+        logger.warning("The free Speech resource failed (%s); the paid one read the text "
+                       "and takes the requests of the next %d s.",
+                       free_failure, FREE_SPEECH_PAUSE_S)
+    else:
+        logger.warning("The free Speech resource failed (%s), and the paid one failed too.",
+                       free_failure)
+    return result, "fallback"
 
 
 def synthesize_to_file(text: str, locale2: str, out_path: str, segments=None):

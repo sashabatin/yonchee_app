@@ -58,6 +58,7 @@ Yonchee Bot is a Telegram bot designed to assist vision-impaired individuals by 
 | `AZURE_FORM_RECOGNIZER_KEY`      | ✅       | Document Intelligence key.                                              |
 | `AZURE_SPEECH_API_KEY`           | ✅       | Speech service key.                                                     |
 | `AZURE_REGION`                   | ✅       | Speech service region.                                                  |
+| `AZURE_SPEECH_FREE_API_KEY`      | ⬜       | Key of a free-tier (F0) Speech resource in the same region. Asked first; the paid resource reads what it refuses. |
 | `WEBHOOK_URL`                    | ⬜       | Public HTTPS base URL. If set, the bot runs in **webhook mode** (prod). Unset → polling. |
 | `WEBHOOK_SECRET`                 | ⬜       | Optional `secret_token` Telegram must echo on each webhook call.        |
 | `BOT_ENV`                        | ⬜       | `dev` / `prod` tag attached to usage telemetry (defaults to `local`).   |

@@ -205,12 +205,15 @@ jobs:
 
       # Optional. The free-tier Speech resource that the bot asks first; the paid
       # one reads the page when it refuses. Without the GitHub secret the bot
-      # uses the paid resource alone.
+      # uses the paid resource alone: the variable is then set to nothing,
+      # because an update keeps the variables it does not name, and a key from
+      # an earlier deploy would stay in use.
       - name: Set the key of the free Speech resource (dev)
         env:
           FREE_SPEECH_KEY: ${{ secrets.AZURE_SPEECH_FREE_API_KEY }}
         run: |
           if [ -z "$FREE_SPEECH_KEY" ]; then
+            echo "FREE_SPEECH_ENV=AZURE_SPEECH_FREE_API_KEY=" >> "$GITHUB_ENV"
             echo "No free Speech resource is configured: the paid one reads everything."
             exit 0
           fi
@@ -355,12 +358,15 @@ jobs:
 
       # Optional. The free-tier Speech resource that the bot asks first; the paid
       # one reads the page when it refuses. Without the GitHub secret the bot
-      # uses the paid resource alone.
+      # uses the paid resource alone: the variable is then set to nothing,
+      # because an update keeps the variables it does not name, and a key from
+      # an earlier deploy would stay in use.
       - name: Set the key of the free Speech resource (prod)
         env:
           FREE_SPEECH_KEY: ${{ secrets.AZURE_SPEECH_FREE_API_KEY }}
         run: |
           if [ -z "$FREE_SPEECH_KEY" ]; then
+            echo "FREE_SPEECH_ENV=AZURE_SPEECH_FREE_API_KEY=" >> "$GITHUB_ENV"
             echo "No free Speech resource is configured: the paid one reads everything."
             exit 0
           fi
