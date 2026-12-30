@@ -114,6 +114,49 @@ def test_missing_schedule_row_does_not_crash():
     assert "node to container start median unknown" in out.getvalue(), out.getvalue()
 
 
+def test_log_lines_are_printed_without_a_token_or_an_id():
+    """A bot token in a log line: the first mask hid the digits and printed the rest."""
+    secret = "AA" + "Hq7" + "x_Yz-" * 6
+    log = ("2026-12-30T07:54:10.3422850Z stdout F INFO:httpx:HTTP Request: GET https://api.telegram.org/file/bot"
+           + "8123456789" + "%3A" + secret + '/photos/file_1.jpg "HTTP/1.1 200 OK"\n'
+           "2026-12-30T07:54:11.1000000Z stdout F INFO:__main__:user 5550001234 sent a photo\n"
+           "2026-12-30T07:54:12.2000000Z stdout F INFO:__main__:Bot @example_bot is up (env=dev)\n")
+    saved = prod_stats.az_text
+    saved_cache = dict(prod_stats._cache)
+    prod_stats.az_text = lambda *args: (1, log)          # masked even when az fails
+    prod_stats._cache["redactor"] = prod_stats.redact.Redactor(env_files=[])   # not the local .env
+    out = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out):
+            try:
+                prod_stats.cmd_logs("dev", 80, None)
+            except SystemExit:
+                pass
+        text = out.getvalue()
+        assert secret not in text and "8123456789" not in text and "5550001234" not in text, text
+        assert "<hidden:telegram-token>/photos/file_1.jpg" in text and "07:54:10.3422850Z" in text, text
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            try:
+                prod_stats.cmd_logs("dev", 80, r"is up \(env=")
+            except SystemExit:
+                pass
+        assert out.getvalue().strip().endswith("Bot @example_bot is up (env=dev)"), out.getvalue()
+        assert prod_stats._mask("url /bot8123456789:" + secret + "/getMe") == "url /bot<hidden:telegram-token>/getMe"
+        # --grep sees the masked text: it cannot be used to find out what a secret holds.
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            try:
+                prod_stats.cmd_logs("dev", 80, secret[:12])
+            except SystemExit:
+                pass
+        assert out.getvalue().strip() == "(no lines)", out.getvalue()
+    finally:
+        prod_stats.az_text = saved
+        prod_stats._cache.clear()
+        prod_stats._cache.update(saved_cache)
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:

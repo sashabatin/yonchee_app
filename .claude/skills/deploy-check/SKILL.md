@@ -26,9 +26,10 @@ is healthy, takes the traffic and has logged its start line.
    The newest revision (`run-<run number>-<attempt>`, or the same with `-scale` after a
    change of the cooldown) must be Healthy with traffic 100, and its image must start
    with `ghcr.io/`.
-3. The start line: `az containerapp logs show -n yonchee-bot-<env> -g younchee-bot-rg --tail 80 --format text`
-   and look for `Bot @... is up (env=<env>)`. Mask the bot token if you quote log lines:
-   the Telegram library logs request URLs.
+3. The start line: `python tools/prod_stats.py logs --env <env> --tail 300 --grep "is up"`
+   and look for `Bot @... is up (env=<env>)`. This command masks tokens and ids itself.
+   Do not read the log with `az containerapp logs` (the project settings deny it) and do
+   not write a mask by hand: that is how a bot token got into a chat on 2026-12-30.
 4. Scale settings travel with the deploy:
    `az containerapp show -n yonchee-bot-<env> -g younchee-bot-rg --query properties.template.scale`
    (prod: cooldown 3600, dev: 300, one replica at most).

@@ -48,12 +48,15 @@ names of the test bots. Read it first.
 .venv/Scripts/python.exe qa/test_extract_rescue.py
 .venv/Scripts/python.exe qa/test_llm_ocr.py
 .venv/Scripts/python.exe qa/test_speech_tier.py
+.venv/Scripts/python.exe qa/test_redact.py
 python tools/prod_stats.py engine  --days 3          # Azure Read vs Claude, per day
 python tools/prod_stats.py latency --days 3          # processing time and waiting time
 python tools/prod_stats.py errors  --env dev
 python tools/prod_stats.py starts                    # cold starts: image size, pull time
 python tools/prod_stats.py warm                      # replica hours against the free grant
 python tools/prod_stats.py cost                      # the bill by meter
+python tools/prod_stats.py logs --env dev --grep "is up"   # the container log, secrets masked
+python tools/redact.py --count <folder>              # how many secrets a folder holds, no values
 ```
 
 The tests are offline: they import `app.py` and replace every outside call.
@@ -74,6 +77,13 @@ The tests are offline: they import `app.py` and replace every outside call.
 - **Secrets.** Never open, print or search inside `.env`. Name variables, never values.
   Say the same in every prompt for a subagent: one critic once printed a key into its
   transcript after a repo-wide search.
+  Every tool result passes through `tools/redact.py` before Claude sees it (`hooks` in
+  `.claude/settings.json`): the values of `.env` and anything shaped like a token or a
+  key come out as `<hidden:...>`. It is a net, not a licence. It cannot hide the output
+  of a command that fails (it only reports it), and it cannot know a secret that is
+  neither in `.env` nor of a known shape. So: read a container log only with
+  `python tools/prod_stats.py logs`, move a secret with a pipe that never prints it,
+  and never write a mask by hand for one command.
 - **Private data.** The repository is public. Template photos and their reference texts
   stay on the owner's machine (`qa/corpus/images/`, `qa/corpus/expected.local/`).
   Telegram ids, the dev bot's name and the test account's name never go into git.
@@ -83,6 +93,14 @@ The tests are offline: they import `app.py` and replace every outside call.
   exact command. Settings that the workflow sets travel with the pull request.
 
 ## Things that have gone wrong before
+
+- **A mask written by hand let a bot token into a chat.** On 2026-12-30 a line of the
+  dev bot's log was printed with a `sed` mask that knew the token as `<id>:<secret>`.
+  The line had it URL-encoded (`<id>%3A<secret>`), so the id was hidden and the secret
+  half was not; the token had to be revoked. The bot also should not have logged it
+  (`SensitiveDataFilter` in `app.py` knew only the first form). Masking now lives in
+  one tested place, `tools/redact.py` (`qa/test_redact.py`); a new kind of secret goes
+  there with a test, not into a one-off command.
 
 - **A check that looked at pixels sent good pages to the second reader for six months.**
   Any change to `_rescue_reason`, `_page_text_cells` or `_llm_text_accepted` must be run on
