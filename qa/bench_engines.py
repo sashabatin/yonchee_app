@@ -78,13 +78,15 @@ CLAUDE = {
 # Azure OpenAI engines. "gpt" (gpt-4.1-mini) was the bot's fallback until
 # 2026-12-29 and is the baseline. The others are deployments made for a
 # comparison; their names are whatever `--deployment-name` they were given.
+# The bot's Azure OpenAI resource was deleted on 2026-12-30: these engines now
+# need a resource and deployments of your own.
 # price: USD per million tokens (input, output), Azure retail price list for
 #   swedencentral on 2026-12-29: regional for "gpt", EU data zone for the rest.
 # effort: reasoning_effort for the GPT-5 family (the least each model accepts,
 #   and "low" as a second try); None = a model without reasoning.
-# wait: seconds between calls. The "gpt" deployment has 20 000 tokens a minute
-#   and the live bot shares it; one page is counted as about 4 500 (image + the
-#   answer cap), so one call every 20 s leaves the bot room for its own call.
+# wait: seconds between calls. The "gpt" deployment had 20 000 tokens a minute
+#   and one page is counted as about 4 500 (image + the answer cap), so one
+#   call every 20 s stays under the limit.
 GPT_ENDPOINT = os.environ.get("AZURE_OPENAI_ENDPOINT", "").strip()
 GPT_API_VERSION = "2025-04-01-preview"
 AZURE_GPT = {

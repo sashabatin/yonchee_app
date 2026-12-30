@@ -18,11 +18,14 @@ is healthy, takes the traffic and has logged its start line.
 
 1. The run: `gh run list --limit 3`, then `gh run watch <id> --exit-status`.
    A failed `test` job stops everything before the image is built. A failed
-   `Check that the bot loads inside the image` step means a missing package.
+   `Check that the bot loads inside the image` step means a missing package. A failed
+   `Check that the image can be pulled without a password` step means the package in
+   GitHub's registry is not public; the bot is untouched and stays on its revision.
 2. The revision (`<env>` is `dev` or `prod`):
    `az containerapp revision list -n yonchee-bot-<env> -g younchee-bot-rg --query "[].{name:name,traffic:properties.trafficWeight,health:properties.healthState,image:properties.template.containers[0].image}" -o table`
    The newest revision (`run-<run number>-<attempt>`, or the same with `-scale` after a
-   change of the cooldown) must be Healthy with traffic 100.
+   change of the cooldown) must be Healthy with traffic 100, and its image must start
+   with `ghcr.io/`.
 3. The start line: `az containerapp logs show -n yonchee-bot-<env> -g younchee-bot-rg --tail 80 --format text`
    and look for `Bot @... is up (env=<env>)`. Mask the bot token if you quote log lines:
    the Telegram library logs request URLs.
@@ -39,5 +42,11 @@ healthy, say so first: the previous revision is still the one answering.
 
 Going back: every revision made by this workflow points at its own image tag
 (`dev-<run>`, `prod-<run>`), so activating an older revision brings back the older code.
+That holds for revisions whose image starts with `ghcr.io/`. Older ones (prod up to
+run 104) point at the Azure registry, which is no longer used and gets deleted; such a
+revision cannot start once it is gone. The same code is in GitHub's registry under the
+same tag from `prod-101` on, so going back to it means a new revision from that image:
+`az containerapp update -n yonchee-bot-prod -g younchee-bot-rg --image ghcr.io/<owner>/yonchee-bot:prod-<run> --revision-suffix back-<run>`
+(a change to prod: the owner agrees to the exact command first).
 Revisions from before 2026-12-30 point at the moving tags `:dev` and `:prod`, which are
-no longer pushed and stay on the last image of that time.
+no longer pushed.

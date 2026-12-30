@@ -72,20 +72,16 @@ We use GitHub Actions for CI/CD automation.
 On every push to `dev` or `main` ([.github/workflows/main.yml](.github/workflows/main.yml)):
 
 1. **Runs the offline tests** (`qa/test_*.py`). A failed test stops the deploy.
-2. **Builds the Docker image**, checks that the bot loads inside it, and pushes it to the Azure registry and to GitHub Container Registry (`ghcr.io/<owner>/yonchee-bot`) under one tag per run (`dev-<run>` / `prod-<run>`). Every revision points at its own image, so an older revision still runs the older code.
+2. **Builds the Docker image**, checks that the bot loads inside it, and pushes it to GitHub Container Registry (`ghcr.io/<owner>/yonchee-bot`) under one tag per run (`dev-<run>` / `prod-<run>`). Every revision points at its own image, so an older revision still runs the older code.
 3. **Deploys to the matching Azure Container App** — enables external ingress, sets `min-replicas 0` (scale-to-zero) and one replica at most, and forces a new revision via `--revision-suffix run-<run_number>-<attempt>`. After a request the container stays up for 5 minutes on dev and for an hour on prod, so the next page is answered without a cold start.
 4. **Registers the Telegram webhook** for that bot (with `secret_token`)
 5. **All credentials are managed via GitHub Actions secrets** (per-environment, e.g. `TELEGRAM_API_TOKEN_DEV` / `TELEGRAM_API_TOKEN_PROD`, `WEBHOOK_SECRET_DEV` / `WEBHOOK_SECRET_PROD`)
 
 > Note: `paths-ignore` skips builds for `**/*.md`, `docs/**` and `.claude/**`, so documentation changes never trigger a deploy.
 
-> Registries: dev is deployed from GitHub Container Registry when this run's image can be pulled from it without a password (the package is public); otherwise, and for prod, the image comes from the Azure registry. `python tools/prod_stats.py starts` shows the image size and the pull time of every cold start.
+> Registry: dev and prod both run from GitHub Container Registry. The Container Apps pull the image without a password, so the package has to stay public; each deploy checks this first and stops if the image cannot be read. `python tools/prod_stats.py starts` shows the image size and the pull time of every cold start.
 
-See [docs/DEPLOY.md](docs/DEPLOY.md) for full details, including:
-- Manual deployment steps
-- CI/CD workflow example
-- Multi-environment (dev/main) setup
-- Best practices and troubleshooting
+[docs/DEPLOY.md](docs/DEPLOY.md) describes the first manual setup (with a private Azure registry, which is no longer used): creating the Container Apps, their secrets and environment variables, and troubleshooting. The workflow file is the source for what runs today.
 
 ---
 

@@ -20,8 +20,9 @@ permissions:
   contents: read
 
 env:
-  # GitHub's registry is free for a public repository. The Azure registry
-  # (ACR, $6.40 a month) stays as the second copy until prod has moved too.
+  # GitHub's registry is free for a public repository, and it is the only one:
+  # dev and prod both run from it. The package must stay public, because the
+  # Container Apps pull the image without a password.
   GHCR_IMAGE: ghcr.io/${{ github.repository_owner }}/yonchee-bot
   # Every run gets its own image tag and every revision points at its own
   # image, so an older revision still runs the older code. The moving tags
@@ -75,10 +76,7 @@ jobs:
 
       - name: Build the image
         run: |
-          docker build \
-            -t "$GHCR_IMAGE:$RUN_TAG" \
-            -t "${{ secrets.ACR_LOGIN_SERVER }}/yonchee-bot:$RUN_TAG" \
-            .
+          docker build -t "$GHCR_IMAGE:$RUN_TAG" .
           docker image inspect "$GHCR_IMAGE:$RUN_TAG" --format 'image size: {{.Size}} bytes'
 
       # The image has one system package, so a missing library shows here and
@@ -105,39 +103,25 @@ jobs:
           print('the bot and the speech synthesizer load')
           "
 
-      # Allowed to fail, like the push to this registry below.
       - name: Log in to GitHub Container Registry
-        continue-on-error: true
         uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Log in to Azure Container Registry
-        uses: docker/login-action@v4
-        with:
-          registry: ${{ secrets.ACR_LOGIN_SERVER }}
-          username: ${{ secrets.ACR_USERNAME }}
-          password: ${{ secrets.ACR_PASSWORD }}
-
       # A registry sometimes refuses a push that works a moment later (GitHub's
-      # did on the very first push, while it was creating the package).
-      # The Azure registry goes first and must succeed: prod deploys from it.
-      # A failed push to GitHub's registry only makes dev fall back to Azure's.
+      # did on the very first push, while it was creating the package). There is
+      # no second registry, so a push that keeps failing stops the deploy and
+      # the bot stays on the revision it has.
       - name: Push the image
         run: |
-          push() {
-            for attempt in 1 2 3; do
-              docker push "$1" && return 0
-              echo "Push of $1 failed (attempt $attempt), waiting."
-              sleep 15
-            done
-            return 1
-          }
-          push "${{ secrets.ACR_LOGIN_SERVER }}/yonchee-bot:$RUN_TAG"
-          push "$GHCR_IMAGE:$RUN_TAG" \
-            || echo "::warning::The push to GitHub's registry failed; the deploy uses the Azure registry."
+          for attempt in 1 2 3 4; do
+            docker push "$GHCR_IMAGE:$RUN_TAG" && exit 0
+            echo "Push of $GHCR_IMAGE:$RUN_TAG failed (attempt $attempt), waiting."
+            sleep 15
+          done
+          exit 1
 
   deploy-dev:
     if: github.ref == 'refs/heads/dev'
@@ -155,19 +139,24 @@ jobs:
         with:
           creds: ${{ secrets.AZURE_CREDENTIALS }}
 
-      # The Container App pulls without a password, so it can use GitHub's
-      # registry only while the package is public (Package settings -> Change
-      # visibility). Until then the deploy keeps using the Azure registry.
-      - name: Pick the registry (dev)
+      # The Container App pulls without a password, and this job has not logged
+      # in to the registry either, so it sees what the app will see. If the
+      # package was made private (Package settings -> Change visibility), the
+      # deploy stops here and the bot stays on the revision it has; a revision
+      # that cannot pull its image would not start at all.
+      - name: Check that the image can be pulled without a password (dev)
         run: |
           IMAGE="$GHCR_IMAGE:$RUN_TAG"
-          if docker manifest inspect "$IMAGE" > /dev/null 2>&1; then
-            echo "Deploying from GitHub Container Registry."
-          else
-            echo "::warning::This run's image cannot be pulled from GitHub's registry without a password, deploying from the Azure registry."
-            IMAGE="${{ secrets.ACR_LOGIN_SERVER }}/yonchee-bot:$RUN_TAG"
-          fi
-          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+          for attempt in 1 2 3; do
+            if docker manifest inspect "$IMAGE" > /dev/null; then
+              echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            echo "The image is not readable yet (attempt $attempt), waiting."
+            sleep 10
+          done
+          echo "::error::This run's image cannot be pulled from GitHub's registry without a password. Is the package still public?"
+          exit 1
 
       - name: Enable external ingress and get webhook URL (dev)
         run: |
@@ -317,10 +306,21 @@ jobs:
         with:
           creds: ${{ secrets.AZURE_CREDENTIALS }}
 
-      # Prod stays on the Azure registry until dev has run from GitHub's one
-      # and its cold start is measured to be no slower.
-      - name: Pick the registry (prod)
-        run: echo "IMAGE=${{ secrets.ACR_LOGIN_SERVER }}/yonchee-bot:$RUN_TAG" >> "$GITHUB_ENV"
+      # The same check as on dev: the Container App pulls without a password,
+      # and a revision that cannot pull its image would not start at all.
+      - name: Check that the image can be pulled without a password (prod)
+        run: |
+          IMAGE="$GHCR_IMAGE:$RUN_TAG"
+          for attempt in 1 2 3; do
+            if docker manifest inspect "$IMAGE" > /dev/null; then
+              echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            echo "The image is not readable yet (attempt $attempt), waiting."
+            sleep 10
+          done
+          echo "::error::This run's image cannot be pulled from GitHub's registry without a password. Is the package still public?"
+          exit 1
 
       - name: Enable external ingress and get webhook URL (prod)
         run: |
