@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Bash(git status*)",
+      "Bash(git log *)",
+      "Bash(git diff *)",
+      "Bash(git show *)",
+      "Bash(git fetch*)",
+      "Bash(git grep *)",
+      "Bash(git rev-parse *)",
+      "Bash(git branch --show-current)",
+      "Bash(gh pr view *)",
+      "Bash(gh pr list *)",
+      "Bash(gh pr checks *)",
+      "Bash(gh pr diff *)",
+      "Bash(gh run list *)",
+      "Bash(gh run view *)",
+      "Bash(gh run watch *)",
+      "Bash(python tools/prod_stats.py *)",
+      "Bash(.venv/Scripts/python.exe tools/prod_stats.py *)",
+      "Bash(python qa/test_*)",
+      "Bash(.venv/Scripts/python.exe qa/test_*)",
+      "mcp__vatra__read_url",
+      "mcp__vatra__read_urls"
+    ],
+    "ask": [
+      "Bash(gh secret set *)",
+      "Bash(gh secret delete *)",
+      "Bash(gh variable set *)"
+    ],
+    "deny": [
+      "Read(**/.env)",
+      "Read(**/.env.*)",
+      "Edit(**/.env)",
+      "Edit(**/.env.*)",
+      "Bash(git add .)",
+      "Bash(git add -A*)",
+      "Bash(git add --all*)",
+      "Bash(git commit -a*)",
+      "Bash(git commit --all*)",
+      "Bash(git push*--force*)",
+      "Bash(git push* -f*)",
+      "Bash(git push*main*)",
+      "Bash(gh pr merge*)",
+      "Bash(git grep*--no-index*)",
+      "Bash(git diff*--no-index*)",
+      "PowerShell(git add .)",
+      "PowerShell(git add -A*)",
+      "PowerShell(git add --all*)",
+      "PowerShell(git commit -a*)",
+      "PowerShell(git commit --all*)",
+      "PowerShell(git push*--force*)",
+      "PowerShell(git push* -f*)",
+      "PowerShell(git push*main*)",
+      "PowerShell(gh pr merge*)",
+      "PowerShell(git grep*--no-index*)",
+      "PowerShell(git diff*--no-index*)",
+      "Bash(cat*.env*)",
+      "Bash(grep*.env*)",
+      "PowerShell(Get-Content*.env*)",
+      "PowerShell(cat*.env*)",
+      "PowerShell(type*.env*)",
+      "PowerShell(Select-String*.env*)"
+    ]
+  },
+  "env": {
+    "CLAUDE_CODE_SUBAGENT_MODEL": "sonnet"
+  }
+}

@@ -46,7 +46,12 @@ for v in REQUIRED_VARS:
 
 # --- Logging setup with sensitive info filter ---
 class SensitiveDataFilter(logging.Filter):
-    _PATTERN = re.compile(r'(https://api\.telegram\.org/bot)([0-9]+:[A-Za-z0-9_-]+)')
+    # A bot token wherever it shows up: API calls (/bot123:AA...), file
+    # downloads (/file/bot123%3AAA..., where the HTTP library writes the colon
+    # as %3A) and the webhook path Telegram calls (/123:AA..., no "bot" before
+    # it). The older pattern knew only the first form, so every downloaded file
+    # put the token into the container log.
+    _PATTERN = re.compile(r'(bot)?[0-9]{6,}(?::|%3A)[A-Za-z0-9_-]{30,}', re.IGNORECASE)
 
     def filter(self, record):
         record.msg = self._redact(record.msg)
@@ -64,29 +69,63 @@ class SensitiveDataFilter(logging.Filter):
                 record.args = None
         except Exception:
             pass
+        # An exception text can carry a request URL, and a handler reads the
+        # exception itself (App Insights does), not the formatted line. When the
+        # traceback holds a token, hand on its masked text and drop the object.
+        if record.exc_info and record.exc_info[1] is not None:
+            try:
+                trace = ''.join(traceback.format_exception(*record.exc_info))
+                if self._PATTERN.search(trace):
+                    record.msg = f"{record.getMessage()}\n{self._redact(trace).rstrip()}"
+                    record.args = None
+                    record.exc_info = None
+                    record.exc_text = None
+            except Exception:
+                pass
         return True
 
     def _redact(self, value):
         if isinstance(value, str):
-            return self._PATTERN.sub(r'\1<REDACTED>', value)
+            return self._PATTERN.sub(self._mask, value)
         if isinstance(value, bytes):
-            return self._PATTERN.sub(r'\1<REDACTED>', value.decode('utf-8', errors='ignore')).encode()
+            return self._PATTERN.sub(self._mask, value.decode('utf-8', errors='ignore')).encode()
         return value
+
+    @staticmethod
+    def _mask(match):
+        return (match.group(1) or '') + '<REDACTED>'
+
+class _RedactingFormatter(logging.Formatter):
+    """Masks the token in the finished line too: a traceback is added to the line
+    after the filters have run, and an exception text can carry a request URL."""
+    def format(self, record):
+        return _log_filter._redact(super().format(record))
+
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 _log_filter = SensitiveDataFilter()
 logging.getLogger().addFilter(_log_filter)
+# On the bot's own logger as well: its records reach the App Insights handler
+# (added below) before they reach the console handler and its filter.
+logger.addFilter(_log_filter)
 for handler in logging.getLogger().handlers:
     handler.addFilter(_log_filter)
+    handler.setFormatter(_RedactingFormatter(logging.BASIC_FORMAT))
 # httpx/httpcore log full URLs — filter those loggers directly too
 for _lib in ('httpx', 'httpcore', 'telegram'):
     logging.getLogger(_lib).addFilter(_log_filter)
+# The Azure SDK logs every HTTP request and answer with all headers at INFO:
+# about 50 lines per storage call, which buries the bot's own lines.
+logging.getLogger('azure.core.pipeline.policies.http_logging_policy').setLevel(logging.WARNING)
 
 if AzureLogHandler:
     instrumentation_key = os.getenv("APPINSIGHTS_INSTRUMENTATIONKEY")
     if instrumentation_key:
-        logger.addHandler(AzureLogHandler(connection_string=f"InstrumentationKey={instrumentation_key}"))
+        _insights_handler = AzureLogHandler(connection_string=f"InstrumentationKey={instrumentation_key}")
+        _insights_handler.addFilter(_log_filter)
+        _insights_handler.setFormatter(_RedactingFormatter("%(message)s"))
+        logger.addHandler(_insights_handler)
 
 # --- Constants and clients ---
 # UI interface messages, keyed by 2-letter language code (from the Telegram client's
@@ -99,7 +138,7 @@ MESSAGES = {
         "help": (
             "Send me PDFs or images (JPG, PNG, TIFF, BMP, WebP, up to 17 MB and 500 pages).\n"
             "I'll extract the text and send it to you as an audio message!\n\n"
-            "⏱ If the bot hasn't been used in a while, the first response may take up to 10 seconds to wake up."
+            "⏱ If the bot hasn't been used in a while, the first response may take up to a minute: the bot has to wake up."
         ),
         "unsupported_file": "❌ Unsupported file type or file too large. Please send a PDF, JPEG, PNG, TIFF, BMP, or WebP file (max 17MB).",
         "processing": "⏳ Processing your file and generating audio, please wait...",
@@ -151,7 +190,7 @@ MESSAGES = {
         "help": (
             "Отправьте мне PDF или изображения (JPG, PNG, TIFF, BMP, WebP, до 17 МБ и 500 страниц).\n"
             "Я распознаю текст и пришлю его вам голосовым сообщением!\n\n"
-            "⏱ Если ботом давно не пользовались, первый ответ может занять до 10 секунд — нужно «проснуться»."
+            "⏱ Если ботом давно не пользовались, первый ответ может занять до минуты — боту нужно «проснуться»."
         ),
         "unsupported_file": "❌ Неподдерживаемый тип файла или слишком большой файл. Пришлите PDF, JPEG, PNG, TIFF, BMP или WebP (до 17 МБ).",
         "processing": "⏳ Обрабатываю файл и генерирую аудио, подождите...",
@@ -205,7 +244,7 @@ MESSAGES = {
         "help": (
             "Надішліть мені PDF або зображення (JPG, PNG, TIFF, BMP, WebP, до 17 МБ і 500 сторінок).\n"
             "Я розпізнаю текст і надішлю його вам голосовим повідомленням!\n\n"
-            "⏱ Якщо ботом давно не користувалися, перша відповідь може зайняти до 10 секунд — потрібно «прокинутися»."
+            "⏱ Якщо ботом давно не користувалися, перша відповідь може зайняти до хвилини — боту потрібно «прокинутися»."
         ),
         "unsupported_file": "❌ Непідтримуваний тип файлу або завеликий файл. Надішліть PDF, JPEG, PNG, TIFF, BMP або WebP (до 17 МБ).",
         "processing": "⏳ Обробляю файл і генерую аудіо, зачекайте...",
@@ -248,7 +287,7 @@ MESSAGES = {
         "help": (
             "Envíame archivos PDF o imágenes (JPG, PNG, TIFF, BMP, WebP, hasta 17 MB y 500 páginas).\n"
             "¡Extraeré el texto y te lo enviaré como mensaje de voz!\n\n"
-            "⏱ Si el bot no se ha usado en un tiempo, la primera respuesta puede tardar hasta 10 segundos en activarse."
+            "⏱ Si el bot no se ha usado en un tiempo, la primera respuesta puede tardar hasta un minuto en activarse."
         ),
         "unsupported_file": "❌ Tipo de archivo no compatible o archivo demasiado grande. Envía un PDF, JPEG, PNG, TIFF, BMP o WebP (máx. 17 MB).",
         "processing": "⏳ Procesando tu archivo y generando el audio, espera por favor...",
@@ -291,7 +330,7 @@ MESSAGES = {
         "help": (
             "Schick mir PDFs oder Bilder (JPG, PNG, TIFF, BMP, WebP, bis zu 17 MB und 500 Seiten).\n"
             "Ich extrahiere den Text und sende ihn dir als Sprachnachricht!\n\n"
-            "⏱ Wenn der Bot eine Weile nicht genutzt wurde, kann die erste Antwort bis zu 10 Sekunden dauern (Aufwachen)."
+            "⏱ Wenn der Bot eine Weile nicht genutzt wurde, kann die erste Antwort bis zu einer Minute dauern (Aufwachen)."
         ),
         "unsupported_file": "❌ Nicht unterstützter Dateityp oder Datei zu groß. Bitte sende eine PDF-, JPEG-, PNG-, TIFF-, BMP- oder WebP-Datei (max. 17 MB).",
         "processing": "⏳ Deine Datei wird verarbeitet und das Audio erstellt, bitte warten...",
@@ -334,7 +373,7 @@ MESSAGES = {
         "help": (
             "Envoie-moi des PDF ou des images (JPG, PNG, TIFF, BMP, WebP, jusqu'à 17 Mo et 500 pages).\n"
             "J'extrais le texte et je te l'envoie sous forme de message vocal !\n\n"
-            "⏱ Si le bot n'a pas été utilisé depuis un moment, la première réponse peut prendre jusqu'à 10 secondes (réveil)."
+            "⏱ Si le bot n'a pas été utilisé depuis un moment, la première réponse peut prendre jusqu'à une minute (réveil)."
         ),
         "unsupported_file": "❌ Type de fichier non pris en charge ou fichier trop volumineux. Envoie un fichier PDF, JPEG, PNG, TIFF, BMP ou WebP (max. 17 Mo).",
         "processing": "⏳ Traitement de ton fichier et génération de l'audio, patiente...",
@@ -377,7 +416,7 @@ MESSAGES = {
         "help": (
             "Wyślij mi pliki PDF lub zdjęcia (JPG, PNG, TIFF, BMP, WebP, do 17 MB i 500 stron).\n"
             "Wyodrębnię tekst i odeślę go jako wiadomość głosową!\n\n"
-            "⏱ Jeśli bot nie był używany przez jakiś czas, pierwsza odpowiedź może zająć do 10 sekund (wybudzanie)."
+            "⏱ Jeśli bot nie był używany przez jakiś czas, pierwsza odpowiedź może zająć do minuty (wybudzanie)."
         ),
         "unsupported_file": "❌ Nieobsługiwany typ pliku lub plik zbyt duży. Wyślij plik PDF, JPEG, PNG, TIFF, BMP lub WebP (maks. 17 MB).",
         "processing": "⏳ Przetwarzam plik i generuję audio, poczekaj...",
@@ -420,7 +459,7 @@ MESSAGES = {
         "help": (
             "Envie-me PDFs ou imagens (JPG, PNG, TIFF, BMP, WebP, até 17 MB e 500 páginas).\n"
             "Vou extrair o texto e enviá-lo a você como mensagem de voz!\n\n"
-            "⏱ Se o bot não for usado há algum tempo, a primeira resposta pode levar até 10 segundos para acordar."
+            "⏱ Se o bot não for usado há algum tempo, a primeira resposta pode levar até um minuto para acordar."
         ),
         "unsupported_file": "❌ Tipo de arquivo não suportado ou arquivo muito grande. Envie um arquivo PDF, JPEG, PNG, TIFF, BMP ou WebP (máx. 17 MB).",
         "processing": "⏳ Processando seu arquivo e gerando o áudio, aguarde...",
@@ -551,7 +590,7 @@ def _is_unlimited(user_id) -> bool:
 
 
 # Bounded de-dupe of Telegram update_ids. With webhook + scale-to-zero, a cold start
-# (~10-15 s) makes Telegram time out and re-deliver the same update several times; once
+# (half a minute or more) makes Telegram time out and re-deliver the same update several times; once
 # the container is warm all the retries arrive and would each be processed. We drop any
 # update_id we've already handled in this process.
 _seen_update_ids = deque(maxlen=2048)

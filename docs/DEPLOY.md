@@ -1,5 +1,7 @@
 # Deploying Yonchee Bot to Azure Container Apps
 
+> This guide describes the first manual setup with a private Azure Container Registry. The workflow has moved on since: see the deploy section of the [README](../README.md) and [.github/workflows/main.yml](../.github/workflows/main.yml) for what runs today.
+
 This guide describes how to deploy Yonchee Bot as an Azure Container App using a private Azure Container Registry (ACR), securely managing secrets, mapping environment variables, and automating deployment with GitHub Actions.
 
 ---
