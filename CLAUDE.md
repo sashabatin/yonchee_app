@@ -100,6 +100,10 @@ The tests are offline: they import `app.py` and replace every outside call.
 - **A container that starts pulls its image tag again.** With a moving tag (`:prod`) an
   old revision silently got new code, and a failed deploy did not leave prod on the old
   one. Images are tagged per run (`prod-<run>`), and each revision keeps its own tag.
+- **The image lives only in GitHub's registry, and the package must stay public.** The
+  Container Apps pull it without a password. A deploy checks that first and stops, but a
+  package made private between deploys shows only as a bot that does not wake up: the
+  next cold start cannot pull its image.
 - **The image has one system package**, `libasound2`, for the Speech library. The
   workflow creates the bot and a synthesizer inside the image before it pushes it; that
   catches a missing library, not a bad key or network. Only a page sent to the deployed
