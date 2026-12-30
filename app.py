@@ -46,11 +46,12 @@ for v in REQUIRED_VARS:
 
 # --- Logging setup with sensitive info filter ---
 class SensitiveDataFilter(logging.Filter):
-    # A bot token wherever it shows up: API calls (/bot123:AA...), and file
-    # downloads (/file/bot123%3AAA...), where the HTTP library writes the colon
-    # as %3A. The older pattern knew only the first form, so every downloaded
-    # file put the token into the container log.
-    _PATTERN = re.compile(r'(bot)[0-9]{5,}(?::|%3A)[A-Za-z0-9_-]{20,}', re.IGNORECASE)
+    # A bot token wherever it shows up: API calls (/bot123:AA...), file
+    # downloads (/file/bot123%3AAA..., where the HTTP library writes the colon
+    # as %3A) and the webhook path Telegram calls (/123:AA..., no "bot" before
+    # it). The older pattern knew only the first form, so every downloaded file
+    # put the token into the container log.
+    _PATTERN = re.compile(r'(bot)?[0-9]{6,}(?::|%3A)[A-Za-z0-9_-]{30,}', re.IGNORECASE)
 
     def filter(self, record):
         record.msg = self._redact(record.msg)
@@ -68,14 +69,31 @@ class SensitiveDataFilter(logging.Filter):
                 record.args = None
         except Exception:
             pass
+        # An exception text can carry a request URL, and a handler reads the
+        # exception itself (App Insights does), not the formatted line. When the
+        # traceback holds a token, hand on its masked text and drop the object.
+        if record.exc_info and record.exc_info[1] is not None:
+            try:
+                trace = ''.join(traceback.format_exception(*record.exc_info))
+                if self._PATTERN.search(trace):
+                    record.msg = f"{record.getMessage()}\n{self._redact(trace).rstrip()}"
+                    record.args = None
+                    record.exc_info = None
+                    record.exc_text = None
+            except Exception:
+                pass
         return True
 
     def _redact(self, value):
         if isinstance(value, str):
-            return self._PATTERN.sub(r'\1<REDACTED>', value)
+            return self._PATTERN.sub(self._mask, value)
         if isinstance(value, bytes):
-            return self._PATTERN.sub(r'\1<REDACTED>', value.decode('utf-8', errors='ignore')).encode()
+            return self._PATTERN.sub(self._mask, value.decode('utf-8', errors='ignore')).encode()
         return value
+
+    @staticmethod
+    def _mask(match):
+        return (match.group(1) or '') + '<REDACTED>'
 
 class _RedactingFormatter(logging.Formatter):
     """Masks the token in the finished line too: a traceback is added to the line
@@ -104,7 +122,10 @@ logging.getLogger('azure.core.pipeline.policies.http_logging_policy').setLevel(l
 if AzureLogHandler:
     instrumentation_key = os.getenv("APPINSIGHTS_INSTRUMENTATIONKEY")
     if instrumentation_key:
-        logger.addHandler(AzureLogHandler(connection_string=f"InstrumentationKey={instrumentation_key}"))
+        _insights_handler = AzureLogHandler(connection_string=f"InstrumentationKey={instrumentation_key}")
+        _insights_handler.addFilter(_log_filter)
+        _insights_handler.setFormatter(_RedactingFormatter("%(message)s"))
+        logger.addHandler(_insights_handler)
 
 # --- Constants and clients ---
 # UI interface messages, keyed by 2-letter language code (from the Telegram client's

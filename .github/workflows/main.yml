@@ -105,7 +105,9 @@ jobs:
           print('the bot and the speech synthesizer load')
           "
 
+      # Allowed to fail, like the push to this registry below.
       - name: Log in to GitHub Container Registry
+        continue-on-error: true
         uses: docker/login-action@v4
         with:
           registry: ghcr.io
@@ -174,7 +176,7 @@ jobs:
             --resource-group ${{ secrets.AZURE_RESOURCE_GROUP }} \
             --type external \
             --target-port 8000 \
-            --transport http 2>/dev/null || true
+            --transport http > /dev/null 2>&1 || true
           FQDN=$(az containerapp show \
             --name "$APP" \
             --resource-group ${{ secrets.AZURE_RESOURCE_GROUP }} \
@@ -248,6 +250,7 @@ jobs:
       - name: Set how long the container stays up after a request (dev)
         continue-on-error: true
         run: |
+          trap 'echo "::warning::The cooldown was not set to $COOLDOWN s (see this step). The bot keeps running; check its scale settings."' ERR
           ID=$(az containerapp show --name "$APP" \
             --resource-group ${{ secrets.AZURE_RESOURCE_GROUP }} --query id -o tsv)
           URL="https://management.azure.com${ID}?api-version=${ACA_API}"
@@ -270,8 +273,8 @@ jobs:
             fi
             case "$STATE" in Failed*) break ;; esac
           done
-          echo "::warning::Setting the cooldown to $COOLDOWN s ended as '$STATE'; the bot keeps running, check its revisions."
-          exit 1
+          echo "Setting the cooldown to $COOLDOWN s ended as '$STATE'."
+          false
 
   deploy-prod:
     if: github.ref == 'refs/heads/main'
@@ -304,7 +307,7 @@ jobs:
             --resource-group ${{ secrets.AZURE_RESOURCE_GROUP }} \
             --type external \
             --target-port 8000 \
-            --transport http 2>/dev/null || true
+            --transport http > /dev/null 2>&1 || true
           FQDN=$(az containerapp show \
             --name "$APP" \
             --resource-group ${{ secrets.AZURE_RESOURCE_GROUP }} \
@@ -378,6 +381,7 @@ jobs:
       - name: Set how long the container stays up after a request (prod)
         continue-on-error: true
         run: |
+          trap 'echo "::warning::The cooldown was not set to $COOLDOWN s (see this step). The bot keeps running; check its scale settings."' ERR
           ID=$(az containerapp show --name "$APP" \
             --resource-group ${{ secrets.AZURE_RESOURCE_GROUP }} --query id -o tsv)
           URL="https://management.azure.com${ID}?api-version=${ACA_API}"
@@ -400,5 +404,5 @@ jobs:
             fi
             case "$STATE" in Failed*) break ;; esac
           done
-          echo "::warning::Setting the cooldown to $COOLDOWN s ended as '$STATE'; the bot keeps running, check its revisions."
-          exit 1
+          echo "Setting the cooldown to $COOLDOWN s ended as '$STATE'."
+          false
