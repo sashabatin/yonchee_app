@@ -46,7 +46,11 @@ for v in REQUIRED_VARS:
 
 # --- Logging setup with sensitive info filter ---
 class SensitiveDataFilter(logging.Filter):
-    _PATTERN = re.compile(r'(https://api\.telegram\.org/bot)([0-9]+:[A-Za-z0-9_-]+)')
+    # A bot token wherever it shows up: API calls (/bot123:AA...), and file
+    # downloads (/file/bot123%3AAA...), where the HTTP library writes the colon
+    # as %3A. The older pattern knew only the first form, so every downloaded
+    # file put the token into the container log.
+    _PATTERN = re.compile(r'(bot)[0-9]{5,}(?::|%3A)[A-Za-z0-9_-]{20,}', re.IGNORECASE)
 
     def filter(self, record):
         record.msg = self._redact(record.msg)
@@ -73,12 +77,23 @@ class SensitiveDataFilter(logging.Filter):
             return self._PATTERN.sub(r'\1<REDACTED>', value.decode('utf-8', errors='ignore')).encode()
         return value
 
+class _RedactingFormatter(logging.Formatter):
+    """Masks the token in the finished line too: a traceback is added to the line
+    after the filters have run, and an exception text can carry a request URL."""
+    def format(self, record):
+        return _log_filter._redact(super().format(record))
+
+
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 _log_filter = SensitiveDataFilter()
 logging.getLogger().addFilter(_log_filter)
+# On the bot's own logger as well: its records reach the App Insights handler
+# (added below) before they reach the console handler and its filter.
+logger.addFilter(_log_filter)
 for handler in logging.getLogger().handlers:
     handler.addFilter(_log_filter)
+    handler.setFormatter(_RedactingFormatter(logging.BASIC_FORMAT))
 # httpx/httpcore log full URLs — filter those loggers directly too
 for _lib in ('httpx', 'httpcore', 'telegram'):
     logging.getLogger(_lib).addFilter(_log_filter)
