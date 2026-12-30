@@ -203,6 +203,24 @@ jobs:
               azure-storage-connection-string="${{ secrets.AZURE_STORAGE_CONNECTION_STRING }}" \
               anthropic-api-key="${{ secrets.ANTHROPIC_API_KEY }}" > /dev/null
 
+      # Optional. The free-tier Speech resource that the bot asks first; the paid
+      # one reads the page when it refuses. Without the GitHub secret the bot
+      # uses the paid resource alone.
+      - name: Set the key of the free Speech resource (dev)
+        env:
+          FREE_SPEECH_KEY: ${{ secrets.AZURE_SPEECH_FREE_API_KEY }}
+        run: |
+          if [ -z "$FREE_SPEECH_KEY" ]; then
+            echo "No free Speech resource is configured: the paid one reads everything."
+            exit 0
+          fi
+          az containerapp secret set \
+            --name "$APP" \
+            --resource-group ${{ secrets.AZURE_RESOURCE_GROUP }} \
+            --secrets "azure-speech-free-api-key=$FREE_SPEECH_KEY" > /dev/null
+          echo "FREE_SPEECH_ENV=AZURE_SPEECH_FREE_API_KEY=secretref:azure-speech-free-api-key" >> "$GITHUB_ENV"
+          echo "The bot asks the free Speech resource first."
+
       - name: Deploy to Azure Container App (dev)
         run: |
           az containerapp update \
@@ -214,6 +232,7 @@ jobs:
             --max-replicas 1 \
             --set-env-vars \
               BOT_ENV=dev \
+              ${FREE_SPEECH_ENV:-} \
               WEBHOOK_URL=secretref:webhook-url \
               WEBHOOK_SECRET=secretref:webhook-secret \
               TELEGRAM_API_TOKEN=secretref:telegram-api-token \
@@ -334,6 +353,24 @@ jobs:
               azure-storage-connection-string="${{ secrets.AZURE_STORAGE_CONNECTION_STRING }}" \
               anthropic-api-key="${{ secrets.ANTHROPIC_API_KEY }}" > /dev/null
 
+      # Optional. The free-tier Speech resource that the bot asks first; the paid
+      # one reads the page when it refuses. Without the GitHub secret the bot
+      # uses the paid resource alone.
+      - name: Set the key of the free Speech resource (prod)
+        env:
+          FREE_SPEECH_KEY: ${{ secrets.AZURE_SPEECH_FREE_API_KEY }}
+        run: |
+          if [ -z "$FREE_SPEECH_KEY" ]; then
+            echo "No free Speech resource is configured: the paid one reads everything."
+            exit 0
+          fi
+          az containerapp secret set \
+            --name "$APP" \
+            --resource-group ${{ secrets.AZURE_RESOURCE_GROUP }} \
+            --secrets "azure-speech-free-api-key=$FREE_SPEECH_KEY" > /dev/null
+          echo "FREE_SPEECH_ENV=AZURE_SPEECH_FREE_API_KEY=secretref:azure-speech-free-api-key" >> "$GITHUB_ENV"
+          echo "The bot asks the free Speech resource first."
+
       - name: Deploy to Azure Container App (prod)
         run: |
           az containerapp update \
@@ -345,6 +382,7 @@ jobs:
             --max-replicas 1 \
             --set-env-vars \
               BOT_ENV=prod \
+              ${FREE_SPEECH_ENV:-} \
               WEBHOOK_URL=secretref:webhook-url \
               WEBHOOK_SECRET=secretref:webhook-secret \
               TELEGRAM_API_TOKEN=secretref:telegram-api-token \

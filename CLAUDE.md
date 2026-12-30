@@ -18,6 +18,8 @@ names of the test bots. Read it first.
 4. The text is split by language (`_tidy_segments`), cleaned for listening
    (`normalize_ocr_text`, `prepare_tts_text`) and sent to Azure Speech, which returns
    Ogg/Opus, the format of Telegram voice messages. There is no ffmpeg step.
+   `synthesize_with_tier` asks the free Speech resource first when there is one and
+   repeats the request on the paid resource if it fails.
 5. `log_usage` writes one `UsageMetrics` trace to App Insights per request.
 
 ## Layout
@@ -45,6 +47,7 @@ names of the test bots. Read it first.
 .venv/Scripts/python.exe qa/test_ink_scan.py
 .venv/Scripts/python.exe qa/test_extract_rescue.py
 .venv/Scripts/python.exe qa/test_llm_ocr.py
+.venv/Scripts/python.exe qa/test_speech_tier.py
 python tools/prod_stats.py engine  --days 3          # Azure Read vs Claude, per day
 python tools/prod_stats.py latency --days 3          # processing time and waiting time
 python tools/prod_stats.py errors  --env dev
@@ -103,4 +106,9 @@ The tests are offline: they import `app.py` and replace every outside call.
   bot proves that speech works.
 - **The first answer after idle takes about half a minute, sometimes a minute** (the
   container has to start). The help text promises "up to a minute"; keep the two in step.
-- **Azure allows one free Speech resource per subscription**, and another project has it.
+- **Azure allows one free Speech resource per subscription.** It refuses requests once
+  the month's 0.5 million characters are used up, or when more than 20 arrive in a
+  minute, and it does not start charging instead. So the bot never depends on it alone:
+  the paid resource stays and reads whatever the free one refuses. The free key
+  (`AZURE_SPEECH_FREE_API_KEY`) is optional; without it only the paid resource is used.
+  `python tools/prod_stats.py usage` shows how many characters went to the paid one.

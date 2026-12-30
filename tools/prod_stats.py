@@ -151,6 +151,11 @@ def table(headers, rows):
         print("  ".join(v.ljust(w) for v, w in zip(r, widths)))
 
 
+# Neural voices on the paid (S0) Speech resource, per the Azure price list on
+# 2026-12-30. The free (F0) resource gives 0.5 million characters a month.
+SPEECH_USD_PER_MILLION_CHARS = 15
+
+
 def usage_filter(env, days):
     return (f"traces | where timestamp >= startofday(ago({days}d)) | where message == 'UsageMetrics' "
             f"| extend d = customDimensions | where tostring(d.bot_env) == '{env}' ")
@@ -160,11 +165,15 @@ def cmd_usage(env, days):
     rows = kql(usage_filter(env, days) +
                "| summarize requests=count(), ok=countif(tostring(d.status)=='success'), "
                "failed=countif(tostring(d.status)=='failure'), users=dcount(tostring(d.user_id)), "
-               "chars=sum(toint(d.tts_chars)) "
+               "chars=sum(toint(d.tts_chars)), "
+               # Rows written before the free resource existed carry no tier: they were paid.
+               "paid=sumif(toint(d.tts_chars), tostring(d.speech_tier) != 'free') "
                "by day=format_datetime(startofday(timestamp),'yyyy-MM-dd') | order by day asc")
-    table(["day", "requests", "ok", "failed", "users", "tts_chars"], rows)
-    print(f"\ntotal: {sum(r[1] for r in rows)} requests, {sum(r[5] or 0 for r in rows)} characters "
-          f"to speech in {days} days ({env})")
+    table(["day", "requests", "ok", "failed", "users", "tts_chars", "paid_chars"], rows)
+    chars, paid = sum(r[5] or 0 for r in rows), sum(r[6] or 0 for r in rows)
+    print(f"\ntotal: {sum(r[1] for r in rows)} requests, {chars} characters "
+          f"to speech in {days} days ({env}), {paid} of them on the paid resource "
+          f"(about ${paid * SPEECH_USD_PER_MILLION_CHARS / 1e6:.2f})")
 
 
 def cmd_latency(env, days):

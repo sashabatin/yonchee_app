@@ -526,6 +526,9 @@ def t_lang(lang: str, key: str, **kwargs) -> str:
 DOCUMENT_INTELLIGENCE_ENDPOINT = os.environ["AZURE_FORM_RECOGNIZER_ENDPOINT"]
 DOCUMENT_INTELLIGENCE_KEY = os.environ["AZURE_FORM_RECOGNIZER_KEY"]
 SPEECH_API_KEY = os.environ["AZURE_SPEECH_API_KEY"]
+# Optional key of a free-tier (F0) Speech resource in the same region. When it is
+# set the bot asks that resource first, see synthesize_with_tier.
+SPEECH_FREE_API_KEY = os.environ.get("AZURE_SPEECH_FREE_API_KEY", "").strip()
 SPEECH_REGION = os.environ["AZURE_REGION"]
 TELEGRAM_API_TOKEN = os.environ["TELEGRAM_API_TOKEN"]
 WEBHOOK_URL = os.environ.get("WEBHOOK_URL", "").rstrip("/")
@@ -615,7 +618,7 @@ def log_usage(user_id: int, status: str, reason: str = None, language: str = Non
               file_size_kb: int = None, duration_ms: int = None,
               cost_credits: int = None, ocr_engine: str = None,
               rescue_reason: str = None, voices: int = None, queue_ms: int = None,
-              media_group: bool = None) -> None:
+              media_group: bool = None, speech_tier: str = None) -> None:
     """Emit a structured usage record to App Insights (lands in the traces table).
 
     Every record carries `status` (success|failure); failures also carry `reason`.
@@ -626,6 +629,8 @@ def log_usage(user_id: int, status: str, reason: str = None, language: str = Non
     went unnoticed for six months. voices is how many TTS voices read the page,
     queue_ms how long the message waited before we started (cold start, or an
     earlier update still in work), and media_group marks a photo sent in an album.
+    speech_tier (free|paid) is the Speech resource that made the audio: the paid
+    share is what the month costs.
     """
     dims = {
         "bot_env": BOT_ENV,
@@ -647,6 +652,7 @@ def log_usage(user_id: int, status: str, reason: str = None, language: str = Non
         "voices": voices,
         "queue_ms": queue_ms,
         "media_group": media_group,
+        "speech_tier": speech_tier,
     }
     dims.update({k: v for k, v in optional.items() if v is not None})
     logger.info("UsageMetrics", extra={"custom_dimensions": dims})
@@ -686,12 +692,29 @@ doc_client = DocumentIntelligenceClient(
     endpoint=DOCUMENT_INTELLIGENCE_ENDPOINT,
     credential=AzureKeyCredential(DOCUMENT_INTELLIGENCE_KEY)
 )
-speech_config = SpeechConfig(subscription=SPEECH_API_KEY, region=SPEECH_REGION)
-# Telegram voice messages are Ogg/Opus, and Azure can produce exactly that. Without
-# this line the SDK returned 16 kHz PCM (telephone band) that we then re-encoded
-# with ffmpeg: the neural voices lost their upper half and listeners heard it.
-speech_config.set_speech_synthesis_output_format(
-    SpeechSynthesisOutputFormat.Ogg48Khz16BitMonoOpus)
+def _make_speech_config(key: str) -> SpeechConfig:
+    config = SpeechConfig(subscription=key, region=SPEECH_REGION)
+    # Telegram voice messages are Ogg/Opus, and Azure can produce exactly that.
+    # Without this line the SDK returned 16 kHz PCM (telephone band) that we then
+    # re-encoded with ffmpeg: the neural voices lost their upper half and
+    # listeners heard it.
+    config.set_speech_synthesis_output_format(
+        SpeechSynthesisOutputFormat.Ogg48Khz16BitMonoOpus)
+    return config
+
+
+# The paid (S0) resource. It has no monthly ceiling, so it is the one that must
+# always work.
+speech_config = _make_speech_config(SPEECH_API_KEY)
+# The free (F0) resource: 0.5 million characters a month and 20 requests a
+# minute, then it refuses requests until the month ends. It is asked first, and
+# the paid resource reads the page when it refuses.
+free_speech_config = _make_speech_config(SPEECH_FREE_API_KEY) if SPEECH_FREE_API_KEY else None
+# After the free resource failed where the paid one succeeded, leave it alone for
+# this long: with the month's allowance used up, every page would otherwise
+# first wait for a refusal.
+FREE_SPEECH_PAUSE_S = 600
+_free_speech_paused_until = 0.0     # time.monotonic()
 
 
 # --- User preference store (Azure Table Storage, with in-memory fallback) ---
@@ -2551,15 +2574,45 @@ def _voice_ssml_block(seg_text: str, seg_locale: str) -> str:
     return f'  <voice name="{info["voice"]}">\n    {body}\n  </voice>'
 
 
-def synthesize_to_file(text: str, locale2: str, out_path: str, segments=None):
+def _speak(config, ssml: str, out_path: str):
+    """One request to one Speech resource; the audio goes to out_path."""
+    synthesizer = SpeechSynthesizer(
+        speech_config=config, audio_config=AudioConfig(filename=out_path)
+    )
+    result = synthesizer.speak_ssml_async(ssml).get()
+    del synthesizer
+    return result
+
+
+def _synthesis_failure_text(result) -> str:
+    """Why a synthesis did not complete, for the log."""
+    text = f"reason={result.reason}"
+    try:
+        if result.reason == ResultReason.Canceled:
+            details = result.cancellation_details
+            text += f" cancellation={details.reason}"
+            if details.reason == CancellationReason.Error:
+                text += f" details={details.error_details}"
+    except Exception:
+        pass
+    return text
+
+
+def synthesize_with_tier(text: str, locale2: str, out_path: str, segments=None):
     """Synthesize `text` to an Ogg/Opus file at out_path (the format Telegram
-    voice messages use, see speech_config) with the voice for locale2
-    (English fallback). Returns the Azure SpeechSynthesisResult so callers can
-    inspect result.reason / cancellation_details. No Telegram coupling, so it's
-    reusable by the qa toolkit.
+    voice messages use, see _make_speech_config) with the voice for locale2
+    (English fallback). Returns (result, tier): the Azure SpeechSynthesisResult,
+    so callers can inspect result.reason / cancellation_details, and "free" or
+    "paid", the Speech resource that answered.
 
     `segments` (list of (locale2, text)) renders a multilingual page with one
-    voice per span; when None, the whole text is read with the locale2 voice."""
+    voice per span; when None, the whole text is read with the locale2 voice.
+
+    The free resource is asked first when there is one. Whatever goes wrong
+    there (the month's allowance is used up, more than 20 requests in a minute,
+    a bad key, the network), the paid resource reads the same text, so the
+    listener gets the audio either way."""
+    global _free_speech_paused_until
     dom = VOICE_MAP.get(locale2) or VOICE_MAP["en"]
     if segments and len(segments) > 1:
         voices = "\n".join(_voice_ssml_block(seg_text, seg_loc)
@@ -2571,12 +2624,37 @@ def synthesize_to_file(text: str, locale2: str, out_path: str, segments=None):
 {voices}
 </speak>
 """
-    synthesizer = SpeechSynthesizer(
-        speech_config=speech_config, audio_config=AudioConfig(filename=out_path)
-    )
-    result = synthesizer.speak_ssml_async(ssml).get()
-    del synthesizer
-    return result
+    free_failure = None
+    if free_speech_config is not None and time.monotonic() >= _free_speech_paused_until:
+        try:
+            result = _speak(free_speech_config, ssml, out_path)
+            if result.reason == ResultReason.SynthesizingAudioCompleted:
+                return result, "free"
+            free_failure = _synthesis_failure_text(result)
+        except Exception as ex:
+            free_failure = repr(ex)
+        remove_temp_file(out_path)      # half an audio file must not survive
+
+    result = _speak(speech_config, ssml, out_path)
+    if free_failure is not None:
+        if result.reason == ResultReason.SynthesizingAudioCompleted:
+            # The paid resource read the same text, so the fault was the free
+            # one's. When both fail it is the text or the service, and a pause
+            # would only move pages to the paid resource for nothing.
+            _free_speech_paused_until = time.monotonic() + FREE_SPEECH_PAUSE_S
+            logger.warning("The free Speech resource failed (%s); the paid one read the text "
+                           "and takes the requests of the next %d s.",
+                           free_failure, FREE_SPEECH_PAUSE_S)
+        else:
+            logger.warning("The free Speech resource failed (%s), and the paid one failed too.",
+                           free_failure)
+    return result, "paid"
+
+
+def synthesize_to_file(text: str, locale2: str, out_path: str, segments=None):
+    """synthesize_with_tier without the tier: only the Azure result. No Telegram
+    coupling, so it's reusable by the qa toolkit."""
+    return synthesize_with_tier(text, locale2, out_path, segments)[0]
 
 
 def _audio_seconds(result):
@@ -2640,8 +2718,8 @@ async def synthesize_and_send(update: Update, context: ContextTypes.DEFAULT_TYPE
         ogg_path = f"{tempfile.mktemp()}.ogg"
         segments = job.get("segments") if use_segments else None
         telemetry["voices"] = len({loc for loc, _ in segments}) if segments else 1
-        result = await asyncio.to_thread(
-            synthesize_to_file, normalized_text, locale2, ogg_path, segments)
+        result, telemetry["speech_tier"] = await asyncio.to_thread(
+            synthesize_with_tier, normalized_text, locale2, ogg_path, segments)
 
         if result.reason != ResultReason.SynthesizingAudioCompleted:
             error_message = "Speech synthesis failed."
