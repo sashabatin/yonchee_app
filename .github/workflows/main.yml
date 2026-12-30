@@ -179,6 +179,9 @@ jobs:
             --name "$APP" \
             --resource-group ${{ secrets.AZURE_RESOURCE_GROUP }} \
             --query properties.configuration.ingress.fqdn -o tsv)
+          # The address is no secret, but this log is public and anyone who
+          # calls the address wakes the container.
+          echo "::add-mask::${FQDN}"
           echo "WEBHOOK_URL=https://${FQDN}" >> $GITHUB_ENV
 
       - name: Set Azure Container App Secrets (dev)
@@ -221,12 +224,22 @@ jobs:
               ANTHROPIC_API_KEY=secretref:anthropic-api-key \
             --query "{revision:properties.latestRevisionName, image:properties.template.containers[0].image, scale:properties.template.scale}"
 
+      # The bot registers the same webhook itself when it starts, so two calls
+      # can land in the same second and Telegram refuses one, and a network
+      # error leaves no answer at all. A few tries, with curl's own error shown.
       - name: Register Telegram webhook (dev)
         run: |
-          curl -s -X POST "https://api.telegram.org/bot${{ secrets.TELEGRAM_API_TOKEN_DEV }}/setWebhook" \
-            -d "url=${{ env.WEBHOOK_URL }}/${{ secrets.TELEGRAM_API_TOKEN_DEV }}" \
-            -d "secret_token=${{ secrets.WEBHOOK_SECRET_DEV }}" \
-            | tee /dev/stderr | grep -q '"ok":true'
+          for attempt in 1 2 3 4; do
+            if curl -sS --max-time 20 -X POST "https://api.telegram.org/bot${{ secrets.TELEGRAM_API_TOKEN_DEV }}/setWebhook" \
+                -d "url=${{ env.WEBHOOK_URL }}/${{ secrets.TELEGRAM_API_TOKEN_DEV }}" \
+                -d "secret_token=${{ secrets.WEBHOOK_SECRET_DEV }}" \
+                | tee /dev/stderr | grep -q '"ok":true'; then
+              exit 0
+            fi
+            echo "setWebhook did not succeed (attempt $attempt)."
+            sleep 5
+          done
+          exit 1
 
       # Last, and allowed to fail: the release above is complete without it.
       # `az containerapp update` has no option for the cooldown but keeps the
@@ -296,6 +309,9 @@ jobs:
             --name "$APP" \
             --resource-group ${{ secrets.AZURE_RESOURCE_GROUP }} \
             --query properties.configuration.ingress.fqdn -o tsv)
+          # The address is no secret, but this log is public and anyone who
+          # calls the address wakes the container.
+          echo "::add-mask::${FQDN}"
           echo "WEBHOOK_URL=https://${FQDN}" >> $GITHUB_ENV
 
       - name: Set Azure Container App Secrets (prod)
@@ -338,12 +354,22 @@ jobs:
               ANTHROPIC_API_KEY=secretref:anthropic-api-key \
             --query "{revision:properties.latestRevisionName, image:properties.template.containers[0].image, scale:properties.template.scale}"
 
+      # The bot registers the same webhook itself when it starts, so two calls
+      # can land in the same second and Telegram refuses one, and a network
+      # error leaves no answer at all. A few tries, with curl's own error shown.
       - name: Register Telegram webhook (prod)
         run: |
-          curl -s -X POST "https://api.telegram.org/bot${{ secrets.TELEGRAM_API_TOKEN_PROD }}/setWebhook" \
-            -d "url=${{ env.WEBHOOK_URL }}/${{ secrets.TELEGRAM_API_TOKEN_PROD }}" \
-            -d "secret_token=${{ secrets.WEBHOOK_SECRET_PROD }}" \
-            | tee /dev/stderr | grep -q '"ok":true'
+          for attempt in 1 2 3 4; do
+            if curl -sS --max-time 20 -X POST "https://api.telegram.org/bot${{ secrets.TELEGRAM_API_TOKEN_PROD }}/setWebhook" \
+                -d "url=${{ env.WEBHOOK_URL }}/${{ secrets.TELEGRAM_API_TOKEN_PROD }}" \
+                -d "secret_token=${{ secrets.WEBHOOK_SECRET_PROD }}" \
+                | tee /dev/stderr | grep -q '"ok":true'; then
+              exit 0
+            fi
+            echo "setWebhook did not succeed (attempt $attempt)."
+            sleep 5
+          done
+          exit 1
 
       # Last, and allowed to fail: the release above is complete without it.
       # `az containerapp update` has no option for the cooldown but keeps the
