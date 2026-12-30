@@ -20,6 +20,9 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 os.environ.setdefault("TELEGRAM_API_TOKEN", "qa-dummy-token")
 os.environ.setdefault("BOT_ENV", "qa")
+# Set before the import, so that app.py builds its free config from this value.
+FREE_KEY = "qa-free-key"
+os.environ["AZURE_SPEECH_FREE_API_KEY"] = "  " + FREE_KEY + "\n"
 sys.path.insert(0, str(REPO_ROOT))
 
 import app  # noqa: E402
@@ -308,12 +311,14 @@ def test_the_usage_record_carries_the_tier():
     assert "speech_tier" not in without, without
 
 
-def test_the_configuration_of_this_run():
-    # CI and the other tests run without the optional key: the bot must then
-    # behave exactly as before, with one resource.
-    if not os.environ.get("AZURE_SPEECH_FREE_API_KEY", "").strip():
-        assert app.free_speech_config is None
-    assert app.speech_config is not None
+def test_the_free_config_is_built_from_the_free_key():
+    # If the free config were built from the paid key, every page would be
+    # billed while the records said "free" and the report said $0.
+    # No values in the messages: on the owner's machine the paid key is real.
+    assert app.free_speech_config is not None
+    assert app.free_speech_config.subscription_key == FREE_KEY, "the free config has another key"
+    assert app.speech_config.subscription_key != FREE_KEY, "the paid config has the free key"
+    assert app.speech_config is not app.free_speech_config
     assert app.FREE_SPEECH_PAUSE_S >= 60
 
 

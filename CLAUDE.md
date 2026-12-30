@@ -111,6 +111,8 @@ The tests are offline: they import `app.py` and replace every outside call.
   minute, and it does not start charging instead. So the bot never depends on it alone:
   the paid resource stays and reads whatever the free one refuses. The free key
   (`AZURE_SPEECH_FREE_API_KEY`) is optional; without it only the paid resource is used.
-  The free resource must be in the region of `AZURE_REGION`. A wrong key or region does
+  Dev and prod use the same free resource, so its allowance is one for both: template
+  runs on dev, `qa/run_tts.py` and a local bot with that key all spend it, and prod then
+  pays for what is over. The free resource must be in the region of `AZURE_REGION`. A wrong key or region does
   not break anything you can see: the paid resource reads everything. Check
   `python tools/prod_stats.py usage`: the columns `paid_chars` and `free_refused`.

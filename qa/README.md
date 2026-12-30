@@ -93,8 +93,9 @@ are where the signal is. Still no substitute for real photos of physical pages.
 ## TTS voice smoke test
 
 `run_tts.py` synthesizes a short sample per language through the bot's real
-`synthesize_to_file()` and checks Azure returns completed audio — catching a
-broken voice id / wrong locale / region-key problem. It does not judge quality.
+`synthesize_with_tier()` and checks Azure returns completed audio — catching a
+broken voice id / wrong locale / region-key problem. It prints which Speech
+resource answered (free, paid, or fallback). It does not judge quality.
 
 ```bash
 python qa/run_tts.py                  # all sampled languages
@@ -166,14 +167,17 @@ python qa/analyze.py qa/results/run-YYYYMMDD-HHMMSS.json
 ## Files
 
 - `run_ocr.py` — corpus runner; imports `extract_text` from the bot.
-- `run_tts.py` — TTS voice smoke test; imports `synthesize_to_file`.
+- `run_tts.py` — TTS voice smoke test; calls `synthesize_with_tier`.
 - `ink_bench.py` — replays the "send this page to the LLM engine?" decision over
   `corpus/images/` from cached Azure Read results; `--label`/`--compare` give a
   before/after table for any change to the rescue triggers.
 - `test_*.py` — offline tests, no Azure calls: `test_extract_rescue.py` (rescue
   triggers and page language), `test_segment.py` and `test_llm_ocr.py` (which
   language switches get their own voice), `test_ink_scan.py` (the pixel scan on
-  drawn pages), `test_normalize.py` (text clean-up). Run each with `python qa/<name>.py`.
+  drawn pages), `test_normalize.py` (text clean-up), `test_speech_tier.py` (the free
+  Speech resource first, the paid one when it refuses), `test_log_filter.py` (no
+  Telegram token in the logs), `test_prod_stats.py` (the reports of
+  `tools/prod_stats.py`). Run each with `python qa/<name>.py`.
 - `bench_engines.py`, `bench_score.py` — side-by-side comparison of OCR engines
   (see "Comparing OCR engines").
 - `generate_corpus.py` — synthetic multilingual corpus generator (Pillow).

@@ -631,7 +631,10 @@ def log_usage(user_id: int, status: str, reason: str = None, language: str = Non
     earlier update still in work), and media_group marks a photo sent in an album.
     speech_tier (free|paid|fallback) is the Speech resource that made the audio,
     see synthesize_with_tier: everything but "free" is what the month costs, and
-    "fallback" counts the requests that the free resource refused.
+    "fallback" counts the requests that the free resource refused. Two cases
+    carry no tier: the paid resource raised an error after the free one refused,
+    and the short onboarding audio, which writes no usage record at all. The
+    container log has the line "The free Speech resource failed" for both.
     """
     dims = {
         "bot_env": BOT_ENV,

@@ -1,8 +1,11 @@
 """QA runner for text-to-speech: a smoke test over the bot's TTS voices.
 
 For each language it synthesizes a short sample via the bot's real
-`synthesize_to_file()` and checks that Azure returns completed audio — catching a
+`synthesize_with_tier()` and checks that Azure returns completed audio — catching a
 broken/renamed voice id, a wrong locale, or a region/key problem before users do.
+It prints which Speech resource answered: with a bad key or region on the free
+one the paid one reads, and the audio alone would not tell. The samples count
+against the free resource's monthly allowance, which dev and prod share.
 It does NOT judge audio quality (that needs a human ear); it verifies the voice
 pipeline works and reports audio size/duration per language.
 
