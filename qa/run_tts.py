@@ -1,8 +1,11 @@
 """QA runner for text-to-speech: a smoke test over the bot's TTS voices.
 
 For each language it synthesizes a short sample via the bot's real
-`synthesize_to_file()` and checks that Azure returns completed audio — catching a
+`synthesize_with_tier()` and checks that Azure returns completed audio — catching a
 broken/renamed voice id, a wrong locale, or a region/key problem before users do.
+It prints which Speech resource answered: with a bad key or region on the free
+one the paid one reads, and the audio alone would not tell. The samples count
+against the free resource's monthly allowance, which dev and prod share.
 It does NOT judge audio quality (that needs a human ear); it verifies the voice
 pipeline works and reports audio size/duration per language.
 
@@ -68,7 +71,9 @@ def main():
         out = OUT_DIR / (f"num-{lang}.ogg" if args.numbers else f"{lang}.ogg")
         t0 = time.monotonic()
         try:
-            res = app.synthesize_to_file(text, lang, str(out))
+            # The tier shows whether the free Speech resource answered: with a
+            # bad key or region there the paid one reads, and nothing else tells.
+            res, row["speech_tier"] = app.synthesize_with_tier(text, lang, str(out))
         except Exception as ex:
             row["error"] = f"{type(ex).__name__}: {ex}"
             results.append(row)
@@ -83,7 +88,7 @@ def main():
             if dur is not None:
                 row["audio_seconds"] = round(dur.total_seconds(), 2)
             print(f"  ✓ {lang}: {row['voice']}  {row.get('audio_seconds','?')}s  "
-                  f"{row['audio_bytes']}B  ({row['duration_ms']}ms)")
+                  f"{row['audio_bytes']}B  ({row['duration_ms']}ms, {row['speech_tier']} resource)")
         else:
             detail = getattr(getattr(res, "cancellation_details", None), "error_details", "")
             row["error"] = f"{res.reason}: {detail}"
@@ -92,6 +97,9 @@ def main():
 
     ok_n = sum(1 for r in results if r.get("ok"))
     print(f"\nSummary: {ok_n}/{len(results)} voices OK")
+    refused = [r["lang"] for r in results if r.get("speech_tier") == "fallback"]
+    if refused:
+        print(f"  The free Speech resource refused: {', '.join(refused)} (check its key and region)")
     bad = [r["lang"] for r in results if not r.get("ok")]
     if bad:
         print(f"  Failed: {', '.join(bad)}")
