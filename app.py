@@ -19,6 +19,7 @@ except ImportError:
     AzureLogHandler = None
 
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardRemove
+from telegram.error import BadRequest
 from telegram.ext import (
     ApplicationBuilder, CommandHandler, MessageHandler, CallbackQueryHandler,
     ContextTypes, filters, TypeHandler, ApplicationHandlerStop
@@ -669,20 +670,27 @@ async def _answer_callback(query, *args, **kwargs) -> None:
 # three taps on Approve gave the bonus three times, and three taps on "ask for
 # more" put three requests into the admin's chat. Kept in memory: after a
 # restart the first tap has already taken the buttons off the admin's message.
-_closed_requests = deque(maxlen=512)
+_closed_requests = {}       # (chat id, message id) -> the verdict written into that message
 _waiting_requests = {}
 
 
-def _close_request_once(query) -> bool:
-    """True the first time the admin's message is answered, False for a repeat."""
+def _request_key(query):
+    """The admin's message that a tap belongs to, or None when Telegram gave none."""
     message = getattr(query, "message", None)
     key = (getattr(getattr(message, "chat", None), "id", None), getattr(message, "message_id", None))
-    if key[1] is None:
-        return True
-    if key in _closed_requests:
-        return False
-    _closed_requests.append(key)
-    return True
+    return None if key[1] is None else key
+
+
+def _remember_closed_request(key, verdict: str) -> None:
+    if key is None:
+        return
+    while len(_closed_requests) >= 512:
+        _closed_requests.pop(next(iter(_closed_requests)))
+    _closed_requests[key] = verdict
+
+
+def _stored_bonus(user_id) -> int:
+    return _to_int((user_store.get_user(user_id) or {}).get("bonus_credits"), 0)
 
 
 async def _on_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -696,11 +704,18 @@ async def _on_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
     # such an exception never left the container log, so the report said "no
     # errors" on the day two taps were lost on prod (2026-12-23).
     error = getattr(context, "error", None)
+    if isinstance(error, BadRequest) and "not modified" in str(error).lower():
+        # A repeated tap asked to edit a message into the text it already has.
+        # The first tap did the work; "internal error" here would be false.
+        logger.info(f"A repeated tap changed nothing: {error!r}")
+        return
     trace = "".join(traceback.format_exception(type(error), error, error.__traceback__)) if error else ""
     logger.error(f"A handler failed with an exception nobody caught: {error!r}\n{trace}".rstrip())
     chat = getattr(update, "effective_chat", None)
     if chat is None or getattr(update, "effective_user", None) is None:
         return
+    if getattr(update, "edited_message", None) is not None:
+        return      # the person corrected an old message and is not waiting for an answer
     try:
         await context.bot.send_message(chat.id, t(update, "generic_error"))
     except Exception as ex:
@@ -3101,24 +3116,46 @@ async def on_support_admin_callback(update: Update, context: ContextTypes.DEFAUL
     except ValueError:
         return
 
-    if action in ("approve", "reject") and not _close_request_once(query):
-        logger.info("A repeated tap on an answered request is ignored.")
+    if action not in ("approve", "reject"):
         return
-    # Answered: the person may ask again today.
-    _waiting_requests.pop(target_user_id, None)
+    key = _request_key(query)
+    answered = _closed_requests.get(key)
+    if answered:
+        # A repeated tap on a request that has its verdict. If the buttons are
+        # still there, the first edit failed: write the verdict again.
+        try:
+            await query.edit_message_text(answered)
+        except Exception as ex:
+            logger.info(f"A repeated tap on an answered request: {ex!r}")
+        return
 
     async def close_request(verdict: str) -> None:
         # The admin's message loses its buttons before anything is sent to the
         # person. A person who blocked the bot cannot be written to; if that
         # error left the buttons in place, a second tap on Approve would give
         # the bonus a second time.
+        text = f"{verdict}: user {target_user_id}, pack {pack_key}."
+        _remember_closed_request(key, text)
+        _waiting_requests.pop(target_user_id, None)     # answered: the person may ask again today
         try:
-            await query.edit_message_text(f"{verdict}: user {target_user_id}, pack {pack_key}.")
+            await query.edit_message_text(text)
         except Exception as ex:
             logger.warning(f"support request: the admin's message was not edited: {ex!r}")
 
     if action == "approve":
+        # The store logs a failed write and goes on, so "Approved" could stand
+        # over a bonus that was never saved. Count what is stored before and
+        # after; when the bonus is not there, the request stays open with its
+        # buttons and the admin is told to tap again.
+        _load_quota(target_user_id)                     # drops an expired bonus, as the grant will
+        had = _stored_bonus(target_user_id)
         snap = _grant_bonus_credits(target_user_id, bonus=pack["bonus"], days=pack["days"])
+        if _stored_bonus(target_user_id) < had + pack["bonus"]:
+            logger.error("An approved bonus was not saved; the request stays open.")
+            await context.bot.send_message(
+                update.effective_chat.id,
+                "Not saved: the storage did not take the bonus. Tap Approve again in a minute.")
+            return
         log_growth_event(target_user_id, event_type="support_bonus_granted", source=f"admin:{pack_key}")
         await close_request("Approved")
         try:
@@ -3426,8 +3463,11 @@ def main() -> None:
     app.add_handler(CommandHandler("feedback_recent", feedback_recent_command))
     app.add_handler(CommandHandler("feedback_stats", feedback_stats_command))
     app.add_handler(CommandHandler("feedback_digest", feedback_digest_command))
-    app.add_handler(MessageHandler(filters.Document.ALL | filters.PHOTO, handle_file))
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text_message))
+    # New messages only. An edited caption or text arrives as an update with no
+    # `message`, and both handlers read `update.message`.
+    new_message = filters.UpdateType.MESSAGE
+    app.add_handler(MessageHandler(new_message & (filters.Document.ALL | filters.PHOTO), handle_file))
+    app.add_handler(MessageHandler(new_message & filters.TEXT & ~filters.COMMAND, on_text_message))
     app.add_handler(CallbackQueryHandler(on_onboarding_callback, pattern=r"^onb:"))
     app.add_handler(CallbackQueryHandler(on_precost_callback, pattern=r"^pre:"))
     app.add_handler(CallbackQueryHandler(on_support_callback, pattern=r"^sup:"))

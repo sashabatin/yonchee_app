@@ -112,7 +112,9 @@ The tests are offline: they import `app.py` and replace every outside call.
   an uncaught exception never left the container log. Now a tap is answered through
   `_answer_callback`, which cannot raise, and `_on_error` writes any uncaught exception
   where the report looks and tells the person. A button that shows nothing for half a
-  minute gets tapped again, so what a tap does must be safe to repeat.
+  minute gets tapped again, and every tap is its own update: a tap that gives or sends
+  something has to be safe to repeat. The approval and the request for more are;
+  "Listen to mission" sends its audio once per tap.
 
 - **A check that looked at pixels sent good pages to the second reader for six months.**
   Any change to `_rescue_reason`, `_page_text_cells` or `_llm_text_accepted` must be run on

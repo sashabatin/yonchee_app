@@ -19,6 +19,7 @@ no word about it. And a button that shows nothing for half a minute gets tapped
 again, so every tap must be safe to repeat. Run:  python qa/test_limits.py
 """
 import asyncio
+import inspect
 import os
 import string
 import sys
@@ -130,6 +131,7 @@ class _Update:
         self.effective_user = _Who(uid, lang)
         self.effective_chat = _Who(uid, lang)
         self.message = _Message(bot, uid, file) if file else None
+        self.edited_message = None
         self.callback_query = _Query(data, uid, message_id, too_old) if data is not None else None
 
 
@@ -138,6 +140,16 @@ class _Context:
         self.bot = bot
         self.user_data = {}
         self.args = []
+
+
+class _ForgetfulStore(app._MemoryStore):
+    """The table store when Azure refuses a write: it logs the failure and goes
+    on, so the caller sees no error."""
+    refuses_writes = True
+
+    def set_quota_state(self, *args):
+        if not self.refuses_writes:
+            super().set_quota_state(*args)
 
 
 class _World:
@@ -402,11 +414,45 @@ def test_every_button_handler_survives_a_refused_answer():
 def test_taps_repeated_while_the_bot_wakes_up_give_the_bonus_once():
     with _World() as w:
         w.use_up_the_day()
+        verdict = f"Approved: user {PERSON}, pack coffee1."
         for _ in range(3):
-            w.press(app.on_support_admin_callback, f"supadm:approve:{PERSON}:coffee1:en",
-                    uid=ADMIN, message_id=77, too_old=True)
+            query = w.press(app.on_support_admin_callback, f"supadm:approve:{PERSON}:coffee1:en",
+                            uid=ADMIN, message_id=77, too_old=True)
+            # A repeat writes the verdict again: if the first edit had failed,
+            # the buttons would still be there and the tap would show nothing.
+            assert query.edited == [verdict], query.edited
         assert app._load_quota(PERSON)["bonus_credits"] == 50, app._load_quota(PERSON)
         assert len(w.bot.to(PERSON)) == 2, "the person was told about the bonus more than once"
+
+
+def test_two_requests_are_two_approvals():
+    # The guard is one message of the admin, not the admin's whole chat.
+    with _World() as w:
+        w.use_up_the_day()
+        w.use_up_the_day(uid=8)
+        w.press(app.on_support_admin_callback, f"supadm:approve:{PERSON}:coffee1:en", uid=ADMIN, message_id=77)
+        w.press(app.on_support_admin_callback, "supadm:approve:8:coffee1:en", uid=ADMIN, message_id=78)
+        assert app._load_quota(PERSON)["bonus_credits"] == 50 and app._load_quota(8)["bonus_credits"] == 50
+
+
+def test_approved_is_not_written_over_a_bonus_that_was_not_saved():
+    with _World() as w:
+        store = app.user_store = _ForgetfulStore()
+        store.refuses_writes = False
+        w.use_up_the_day()
+        store.refuses_writes = True
+        data = f"supadm:approve:{PERSON}:coffee1:en"
+        query = w.press(app.on_support_admin_callback, data, uid=ADMIN, message_id=77)
+        assert query.edited == [], "the request was closed though nothing was saved"
+        assert w.bot.to(PERSON) == [], "the person was told about a bonus they do not have"
+        ((note, _),) = w.bot.to(ADMIN)
+        assert "Not saved" in note, note
+        assert not [e for e in w.growth if e["event_type"] == "support_bonus_granted"], w.growth
+        # The buttons are still there, and the next tap works.
+        store.refuses_writes = False
+        query = w.press(app.on_support_admin_callback, data, uid=ADMIN, message_id=77)
+        assert query.edited == [f"Approved: user {PERSON}, pack coffee1."], query.edited
+        assert app._load_quota(PERSON)["bonus_credits"] == 50
 
 
 def test_taps_repeated_on_ask_for_more_put_one_request_into_the_admins_chat():
@@ -449,6 +495,49 @@ def test_an_exception_nobody_caught_is_told_to_the_person_and_written_down():
         finally:
             app.logger = saved
         assert len(w.bot.to(PERSON)) == 1
+
+
+def test_the_person_is_not_told_error_when_nothing_went_wrong_for_them():
+    with _World() as w:
+
+        class _Log:
+            def __init__(self):
+                self.errors = []
+
+            def error(self, message):
+                self.errors.append(message)
+
+            def info(self, message):
+                pass
+
+            warning = info
+
+        context = _Context(w.bot)
+        saved, app.logger = app.logger, _Log()
+        try:
+            # A second tap on a choice that the first tap has already saved:
+            # Telegram refuses to edit a message into the text it already has.
+            context.error = BadRequest("Message is not modified: specified new message content and "
+                                       "reply markup are exactly the same")
+            asyncio.run(app._on_error(_Update(w.bot, PERSON, data="setlang:auto"), context))
+            assert w.bot.sent == [] and app.logger.errors == [], (w.bot.sent, app.logger.errors)
+            # The person corrected a message they sent earlier; a handler tripped over it.
+            context.error = AttributeError("'NoneType' object has no attribute 'reply_text'")
+            edited = _Update(w.bot, PERSON)
+            edited.edited_message = object()
+            asyncio.run(app._on_error(edited, context))
+            assert w.bot.sent == [], w.bot.sent
+            assert len(app.logger.errors) == 1, "the exception itself must still be written down"
+        finally:
+            app.logger = saved
+
+
+def test_the_last_net_is_installed_and_an_edited_message_is_not_a_new_page():
+    # Read from the source of main(): it builds the real application and cannot
+    # be run here. Weak, but it fails when either line is deleted.
+    source = inspect.getsource(app.main)
+    assert "add_error_handler(_on_error)" in source
+    assert source.count("MessageHandler(new_message & ") == 2 and "filters.UpdateType.MESSAGE" in source
 
 
 # --- what is not advertised while there is no way to pay -----------------------
