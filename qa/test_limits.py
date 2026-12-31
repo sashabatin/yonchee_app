@@ -16,7 +16,12 @@ answered half a minute later, and Telegram then refuses the bot's answer to the
 tap ("Query is too old"). That refusal used to end the handler in its first
 line: the owner pressed Approve on dev on 2026-12-31 and nothing happened, with
 no word about it. And a button that shows nothing for half a minute gets tapped
-again, so every tap must be safe to repeat. Run:  python qa/test_limits.py
+again, so every tap must be safe to repeat.
+
+And the owner is not always at hand: a request for the smallest pack approves
+itself after ten minutes, once a person in thirty days. The bot's timer dies
+with the container, so the same approval must also happen when the person
+simply comes back. Run:  python qa/test_limits.py
 """
 import asyncio
 import inspect
@@ -56,6 +61,8 @@ class _Bot:
 
     def __init__(self):
         self.sent = []       # (chat_id, text, reply_markup), in order
+        self.ids = []        # (chat_id, message_id) of the same messages
+        self.edits = []      # (chat_id, message_id, text): messages the bot rewrote later
         self.menus = []      # (commands, scope)
         self.unreachable = set()   # chats that blocked the bot or never opened it
 
@@ -63,6 +70,16 @@ class _Bot:
         if chat_id in self.unreachable:
             raise RuntimeError("Forbidden: bot was blocked by the user")
         self.sent.append((chat_id, text, reply_markup))
+        self.ids.append((chat_id, 500 + len(self.sent)))
+        sent = _Who(chat_id)
+        sent.message_id = self.ids[-1][1]
+        return sent
+
+    async def edit_message_text(self, text, chat_id=None, message_id=None, **_):
+        self.edits.append((chat_id, message_id, text))
+
+    def last_id(self, chat_id):
+        return [mid for cid, mid in self.ids if cid == chat_id][-1]
 
     async def set_my_commands(self, commands, scope=None):
         self.menus.append(([c.command for c in commands], scope))
@@ -157,8 +174,12 @@ class _World:
     leaves the process: the store is in memory, the telemetry is a list, and a
     page that is let through is only written down."""
 
-    def __init__(self, admins=(ADMIN,), mode="admin_stub", limit=2):
+    def __init__(self, admins=(ADMIN,), mode="admin_stub", limit=2, auto_minutes=10):
+        self.now = 1_800_000_000        # the bot's clock, moved by wait()
         self.new = {
+            "_now_ts": lambda: self.now,
+            "AUTO_APPROVE_MINUTES": auto_minutes,
+            "AUTO_APPROVE_EVERY_DAYS": 30,
             "user_store": app._MemoryStore(),
             "ADMIN_USER_IDS": {str(a) for a in admins},
             "UNLIMITED_USER_IDS": set(),
@@ -180,7 +201,6 @@ class _World:
         for name, value in self.new.items():
             setattr(app, name, value)
         app._closed_requests.clear()
-        app._waiting_requests.clear()
         return self
 
     def __exit__(self, *exc):
@@ -189,6 +209,29 @@ class _World:
 
     def use_up_the_day(self, uid=PERSON, leave=0):
         app.user_store.set_quota_state(uid, app._utc_today(), app.FREE_DAILY_LIMIT - leave, 0, "")
+
+    def wait(self, minutes):
+        self.now += minutes * 60
+
+    def restart(self):
+        """What the bot forgets when its container is replaced."""
+        app._closed_requests.clear()
+
+    def ask(self, uid=PERSON, lang="en", pack="coffee1", too_old=False):
+        """The person taps "ask for more". Returns the id of the message that
+        the admin got, or None when no new request went out."""
+        before = len(self.bot.to(ADMIN))
+        self.press(app.on_support_callback, f"sup:pack:{pack}", uid=uid, lang=lang, too_old=too_old)
+        return self.bot.last_id(ADMIN) if len(self.bot.to(ADMIN)) > before else None
+
+    def answer(self, verdict, message_id, uid=PERSON, lang="en", pack="coffee1", by=ADMIN, too_old=False):
+        """A tap on Approve or Reject under the admin's message."""
+        return self.press(app.on_support_admin_callback, f"supadm:{verdict}:{uid}:{pack}:{lang}",
+                          uid=by, message_id=message_id, too_old=too_old)
+
+    def settle(self, uid=PERSON, lang="en"):
+        """What the timer of a request does when it fires."""
+        return asyncio.run(app._settle_due_request(self.bot, uid, lang))
 
     def send(self, uid=PERSON, lang="en", file=None):
         context = _Context(self.bot)
@@ -239,7 +282,7 @@ def test_no_text_about_the_limit_speaks_of_paying_for_something():
     # what a person at the limit used to read.
     for lang in LANGS:
         for key in ("limit_reached", "limit_not_enough", "limit_more_hint", "limit_more_button",
-                    "support_payment_pending", "support_request_rejected"):
+                    "support_payment_pending", "support_request_auto", "support_request_rejected"):
             text = app.MESSAGES[lang][key].lower()
             for word in ("simul", "имитац", "імітац", "symulac", "donat", "донат", "admin", "админ", "адмін"):
                 assert word not in text, (lang, key, word)
@@ -310,17 +353,21 @@ def test_nobody_is_promised_an_answer_when_no_one_would_get_the_request():
 
 # --- the request and the approval ---------------------------------------------
 
+def _auto_text(lang):
+    return app.MESSAGES[lang]["support_request_auto"].format(minutes=10)
+
+
 def test_the_button_puts_the_request_into_the_admins_chat_and_tells_the_person():
     with _World() as w:
         w.use_up_the_day()
-        w.press(app.on_support_callback, "sup:pack:coffee1", lang="pl")
-        assert w.bot.to(PERSON) == [(app.MESSAGES["pl"]["support_payment_pending"], None)]
+        w.ask(lang="pl")
+        assert w.bot.to(PERSON) == [(_auto_text("pl"), None)]
         ((alert, markup),) = w.bot.to(ADMIN)
-        assert str(PERSON) in alert and "+50" in alert, alert
+        assert str(PERSON) in alert and "+50" in alert and "Approves itself in 10 min" in alert, alert
         assert [data for _, data in _buttons(markup)] == [
             f"supadm:approve:{PERSON}:coffee1:pl", f"supadm:reject:{PERSON}:coffee1:pl"]
         assert app._load_quota(PERSON)["bonus_credits"] == 0, "a bonus before anyone approved"
-        assert {"event_type": "support_request_created", "source": "coffee1"} in w.growth, w.growth
+        assert {"event_type": "support_request_created", "source": "coffee1:auto"} in w.growth, w.growth
 
 
 def test_the_person_is_not_told_sent_when_the_request_reached_no_admin():
@@ -328,9 +375,12 @@ def test_the_person_is_not_told_sent_when_the_request_reached_no_admin():
     with _World() as w:
         w.use_up_the_day()
         w.bot.unreachable.add(ADMIN)
-        w.press(app.on_support_callback, "sup:pack:coffee1", lang="fr")
+        w.ask(lang="fr")
         assert w.bot.to(PERSON) == [(app.MESSAGES["fr"]["generic_error"], None)], w.bot.sent
         assert not [e for e in w.growth if e["event_type"] == "support_request_created"], w.growth
+        # Nothing is left waiting either: a request nobody has seen must not approve itself.
+        w.wait(11)
+        assert w.settle() is False and app._load_quota(PERSON)["bonus_credits"] == 0
 
 
 def test_an_approval_closes_the_request_even_when_the_person_cannot_be_written_to():
@@ -338,21 +388,25 @@ def test_an_approval_closes_the_request_even_when_the_person_cannot_be_written_t
     # on Approve adds another 50 requests.
     with _World() as w:
         w.use_up_the_day()
+        request = w.ask()
         w.bot.unreachable.add(PERSON)
-        query = w.press(app.on_support_admin_callback, f"supadm:approve:{PERSON}:coffee1:en", uid=ADMIN)
+        query = w.answer("approve", request)
         assert query.edited == [f"Approved: user {PERSON}, pack coffee1."], query.edited
         assert app._load_quota(PERSON)["bonus_credits"] == 50
-        query = w.press(app.on_support_admin_callback, f"supadm:reject:{PERSON}:coffee1:en", uid=ADMIN)
+        w.bot.unreachable.discard(PERSON)
+        request = w.ask()
+        w.bot.unreachable.add(PERSON)
+        query = w.answer("reject", request)
         assert query.edited == [f"Rejected: user {PERSON}, pack coffee1."], query.edited
 
 
 def test_after_the_approval_the_person_is_told_in_their_language_and_the_next_page_is_read():
     with _World() as w:
         w.use_up_the_day()
-        query = w.press(app.on_support_admin_callback, f"supadm:approve:{PERSON}:coffee1:uk", uid=ADMIN)
+        query = w.answer("approve", w.ask(lang="uk"), lang="uk")
         snap = app._load_quota(PERSON)
         assert snap["bonus_credits"] == 50, snap
-        (activated, _), (status, _) = w.bot.to(PERSON)
+        _, (activated, _), (status, _) = w.bot.to(PERSON)
         said = app.MESSAGES["uk"]
         assert activated == said["support_bonus_activated"].format(bonus=50, bonus_until=snap["bonus_until"])
         assert status == said["limits_status"].format(free_left=0, free_total=2, bonus_left=50,
@@ -366,16 +420,168 @@ def test_after_the_approval_the_person_is_told_in_their_language_and_the_next_pa
 def test_a_rejection_tells_the_person_and_gives_nothing():
     with _World() as w:
         w.use_up_the_day()
-        w.press(app.on_support_admin_callback, f"supadm:reject:{PERSON}:coffee1:de", uid=ADMIN)
-        assert w.bot.to(PERSON) == [(app.MESSAGES["de"]["support_request_rejected"], None)]
+        w.answer("reject", w.ask(lang="de"), lang="de")
+        assert w.bot.to(PERSON)[-1] == (app.MESSAGES["de"]["support_request_rejected"], None)
         assert app._load_quota(PERSON)["bonus_credits"] == 0
+        # A rejected request does not approve itself later.
+        w.wait(11)
+        assert w.settle() is False
+        w.send()
+        assert w.read == [] and app._load_quota(PERSON)["bonus_credits"] == 0
 
 
 def test_only_the_admin_can_approve():
     with _World() as w:
         w.use_up_the_day()
-        w.press(app.on_support_admin_callback, f"supadm:approve:{PERSON}:coffee1:en", uid=PERSON)
+        request = w.ask()
+        w.answer("approve", request, by=PERSON)
         assert app._load_quota(PERSON)["bonus_credits"] == 0, "a person approved their own request"
+
+
+# --- the request that approves itself ------------------------------------------
+
+def test_the_smallest_pack_approves_itself_when_the_person_sends_the_page_again_after_ten_minutes():
+    # The path with no timer: the container went to sleep or was replaced.
+    with _World() as w:
+        w.use_up_the_day()
+        w.send()                                  # refused
+        request = w.ask()
+        w.wait(9)
+        w.send()                                  # still refused: the admin has a minute left
+        assert w.read == [] and app._load_quota(PERSON)["bonus_credits"] == 0
+        assert len(w.bot.to(ADMIN)) == 1 and w.bot.edits == []
+        w.wait(2)
+        w.send()
+        assert len(w.read) == 1, "the page sent after ten minutes was not read"
+        snap = app._load_quota(PERSON)
+        assert snap["bonus_credits"] == 49, snap
+        told = app.MESSAGES["en"]["support_bonus_activated"].format(bonus=50, bonus_until=snap["bonus_until"])
+        assert w.bot.to(PERSON)[-1] == (told, None), w.bot.to(PERSON)
+        # The admin sees what happened, and the buttons are gone.
+        assert w.bot.edits == [(ADMIN, request, f"Approved automatically: user {PERSON}, pack coffee1.")]
+        assert {"event_type": "support_bonus_granted", "source": "auto:coffee1"} in w.growth, w.growth
+
+
+def test_the_timer_and_the_returning_person_cannot_both_give_the_bonus():
+    with _World() as w:
+        w.use_up_the_day()
+        w.ask(lang="ru")
+        w.wait(5)
+        assert w.settle(lang="ru") is False, "approved before its ten minutes"
+        w.wait(6)
+        assert w.settle(lang="ru") is True
+        assert w.settle(lang="ru") is False
+        w.send(lang="ru")
+        assert app._load_quota(PERSON)["bonus_credits"] == 49
+        said = app.MESSAGES["ru"]["support_bonus_activated"].split(":")[0]
+        assert sum(said in text for text, _ in w.bot.to(PERSON)) == 1, w.bot.to(PERSON)
+
+
+def test_limits_and_one_more_tap_on_the_button_also_bring_the_due_bonus():
+    for come_back in ("limits", "button"):
+        with _World() as w:
+            w.use_up_the_day()
+            w.ask()
+            w.wait(11)
+            if come_back == "limits":
+                asyncio.run(app.limits_command(_Update(w.bot, PERSON, file=_Photo()), _Context(w.bot)))
+            else:
+                assert w.ask() is None, "a second request went to the admin instead of the bonus"
+            assert app._load_quota(PERSON)["bonus_credits"] == 50, come_back
+            assert len(w.bot.to(ADMIN)) == 1
+
+
+def test_the_second_request_within_thirty_days_waits_for_the_admin():
+    # Otherwise the daily limit limits nothing: ask, wait ten minutes, 50 more, again.
+    with _World() as w:
+        w.use_up_the_day()
+        w.ask()
+        w.wait(11)
+        assert w.settle() is True
+        w.use_up_the_day()                         # the 50 are spent as well
+        w.wait(60 * 24)
+        request = w.ask()
+        assert w.bot.to(PERSON)[-1] == (app.MESSAGES["en"]["support_payment_pending"], None)
+        alert = w.bot.to(ADMIN)[-1][0]
+        assert "Waits for you" in alert and "Approves itself" not in alert, alert
+        w.wait(60)
+        assert w.settle() is False
+        w.send()
+        assert w.read == [], "a second automatic pack inside thirty days"
+        # The admin can still give it.
+        w.answer("approve", request)
+        assert app._load_quota(PERSON)["bonus_credits"] == 50
+        # A month after the automatic pack the next request approves itself again.
+        w.use_up_the_day()
+        w.wait(60 * 24 * 30)
+        w.ask()
+        assert w.bot.to(PERSON)[-1] == (_auto_text("en"), None)
+
+
+def test_a_bigger_pack_always_waits_for_the_admin():
+    with _World() as w:
+        w.use_up_the_day()
+        request = w.ask(pack="coffee2")
+        assert w.bot.to(PERSON) == [(app.MESSAGES["en"]["support_payment_pending"], None)]
+        assert "Approves itself" not in w.bot.to(ADMIN)[0][0]
+        w.wait(600)
+        assert w.settle() is False and app._load_quota(PERSON)["bonus_credits"] == 0
+        w.answer("approve", request, pack="coffee2")
+        assert app._load_quota(PERSON)["bonus_credits"] == 150
+
+
+def test_an_admin_who_answers_first_is_the_answer():
+    with _World() as w:
+        w.use_up_the_day()
+        request = w.ask()
+        w.wait(3)
+        w.answer("approve", request)
+        w.wait(10)
+        assert w.settle() is False
+        assert app._load_quota(PERSON)["bonus_credits"] == 50, "the manual and the automatic approval both counted"
+        # The manual approval did not use up the person's automatic pack.
+        w.use_up_the_day()
+        w.ask()
+        assert w.bot.to(PERSON)[-1] == (_auto_text("en"), None)
+
+
+def test_approve_on_a_request_that_approved_itself_gives_nothing_more():
+    with _World() as w:
+        w.use_up_the_day()
+        request = w.ask()
+        w.wait(11)
+        assert w.settle() is True
+        w.restart()                                # the edit of the admin's message may have failed too
+        query = w.answer("approve", request)
+        assert query.edited == [f"Already answered: user {PERSON}, pack coffee1."], query.edited
+        assert app._load_quota(PERSON)["bonus_credits"] == 50
+
+
+def test_switched_off_every_request_waits_for_the_admin():
+    with _World(auto_minutes=0) as w:
+        w.use_up_the_day()
+        w.ask()
+        assert w.bot.to(PERSON) == [(app.MESSAGES["en"]["support_payment_pending"], None)]
+        alert = w.bot.to(ADMIN)[0][0]
+        assert "Approves itself" not in alert and "Waits for you" not in alert, alert
+        w.wait(600)
+        assert w.settle() is False and app._load_quota(PERSON)["bonus_credits"] == 0
+
+
+def test_an_automatic_approval_that_was_not_saved_is_tried_again():
+    with _World() as w:
+        store = app.user_store = _ForgetfulStore()
+        store.refuses_writes = False
+        w.use_up_the_day()
+        request = w.ask()
+        w.wait(11)
+        store.refuses_writes = True
+        assert w.settle() is False
+        assert len(w.bot.to(PERSON)) == 1 and w.bot.edits == [], "told about a bonus that is not there"
+        store.refuses_writes = False
+        assert w.settle() is True
+        assert app._load_quota(PERSON)["bonus_credits"] == 50
+        assert w.bot.edits == [(ADMIN, request, f"Approved automatically: user {PERSON}, pack coffee1.")]
 
 
 # --- a button pressed while the bot sleeps -------------------------------------
@@ -383,11 +589,10 @@ def test_only_the_admin_can_approve():
 def test_a_tap_that_woke_the_bot_up_is_handled_though_telegram_refuses_the_answer():
     with _World() as w:
         w.use_up_the_day()
-        w.press(app.on_support_callback, "sup:pack:coffee1", too_old=True)
-        assert w.bot.to(PERSON) == [(app.MESSAGES["en"]["support_payment_pending"], None)], w.bot.sent
+        request = w.ask(too_old=True)
+        assert w.bot.to(PERSON) == [(_auto_text("en"), None)], w.bot.sent
         assert len(w.bot.to(ADMIN)) == 1
-        query = w.press(app.on_support_admin_callback, f"supadm:approve:{PERSON}:coffee1:en",
-                        uid=ADMIN, too_old=True)
+        query = w.answer("approve", request, too_old=True)
         assert app._load_quota(PERSON)["bonus_credits"] == 50, "the tap on Approve was lost"
         assert query.edited == [f"Approved: user {PERSON}, pack coffee1."], query.edited
         assert app.MESSAGES["en"]["support_bonus_activated"].split(":")[0] in w.bot.to(PERSON)[1][0]
@@ -414,25 +619,31 @@ def test_every_button_handler_survives_a_refused_answer():
 def test_taps_repeated_while_the_bot_wakes_up_give_the_bonus_once():
     with _World() as w:
         w.use_up_the_day()
+        request = w.ask()
         verdict = f"Approved: user {PERSON}, pack coffee1."
         for _ in range(3):
-            query = w.press(app.on_support_admin_callback, f"supadm:approve:{PERSON}:coffee1:en",
-                            uid=ADMIN, message_id=77, too_old=True)
+            query = w.answer("approve", request, too_old=True)
             # A repeat writes the verdict again: if the first edit had failed,
             # the buttons would still be there and the tap would show nothing.
             assert query.edited == [verdict], query.edited
         assert app._load_quota(PERSON)["bonus_credits"] == 50, app._load_quota(PERSON)
-        assert len(w.bot.to(PERSON)) == 2, "the person was told about the bonus more than once"
+        assert len(w.bot.to(PERSON)) == 3, "the person was told about the bonus more than once"
 
 
-def test_two_requests_are_two_approvals():
-    # The guard is one message of the admin, not the admin's whole chat.
+def test_each_persons_request_is_approved_once_also_from_a_stale_message():
     with _World() as w:
         w.use_up_the_day()
         w.use_up_the_day(uid=8)
-        w.press(app.on_support_admin_callback, f"supadm:approve:{PERSON}:coffee1:en", uid=ADMIN, message_id=77)
-        w.press(app.on_support_admin_callback, "supadm:approve:8:coffee1:en", uid=ADMIN, message_id=78)
+        mine, theirs = w.ask(), w.ask(uid=8)
+        w.answer("approve", mine)
+        w.answer("approve", theirs, uid=8)
         assert app._load_quota(PERSON)["bonus_credits"] == 50 and app._load_quota(8)["bonus_credits"] == 50
+        # An older message of the same person still shows its buttons (the bot
+        # was restarted in between): nothing waits any more, so nothing is given.
+        w.restart()
+        query = w.answer("approve", 77)
+        assert query.edited == [f"Already answered: user {PERSON}, pack coffee1."], query.edited
+        assert app._load_quota(PERSON)["bonus_credits"] == 50
 
 
 def test_approved_is_not_written_over_a_bonus_that_was_not_saved():
@@ -440,17 +651,16 @@ def test_approved_is_not_written_over_a_bonus_that_was_not_saved():
         store = app.user_store = _ForgetfulStore()
         store.refuses_writes = False
         w.use_up_the_day()
+        request = w.ask()
         store.refuses_writes = True
-        data = f"supadm:approve:{PERSON}:coffee1:en"
-        query = w.press(app.on_support_admin_callback, data, uid=ADMIN, message_id=77)
+        query = w.answer("approve", request)
         assert query.edited == [], "the request was closed though nothing was saved"
-        assert w.bot.to(PERSON) == [], "the person was told about a bonus they do not have"
-        ((note, _),) = w.bot.to(ADMIN)
-        assert "Not saved" in note, note
+        assert len(w.bot.to(PERSON)) == 1, "the person was told about a bonus they do not have"
+        assert "Not saved" in w.bot.to(ADMIN)[-1][0], w.bot.to(ADMIN)
         assert not [e for e in w.growth if e["event_type"] == "support_bonus_granted"], w.growth
         # The buttons are still there, and the next tap works.
         store.refuses_writes = False
-        query = w.press(app.on_support_admin_callback, data, uid=ADMIN, message_id=77)
+        query = w.answer("approve", request)
         assert query.edited == [f"Approved: user {PERSON}, pack coffee1."], query.edited
         assert app._load_quota(PERSON)["bonus_credits"] == 50
 
@@ -458,15 +668,16 @@ def test_approved_is_not_written_over_a_bonus_that_was_not_saved():
 def test_taps_repeated_on_ask_for_more_put_one_request_into_the_admins_chat():
     with _World() as w:
         w.use_up_the_day()
-        for _ in range(3):
-            w.press(app.on_support_callback, "sup:pack:coffee1", too_old=True)
+        request = w.ask(too_old=True)
+        assert w.ask(too_old=True) is None and w.ask(too_old=True) is None
         assert len(w.bot.to(ADMIN)) == 1, w.bot.to(ADMIN)
-        pending = app.MESSAGES["en"]["support_payment_pending"]
-        assert [text for text, _ in w.bot.to(PERSON)] == [pending] * 3, "a tap got no answer"
+        assert [text for text, _ in w.bot.to(PERSON)] == [_auto_text("en")] * 3, "a tap got no answer"
+        # The bot restarts: what waits is in the store, so it is still one request.
+        w.restart()
+        assert w.ask() is None
         # Once the admin has answered, the person can ask again the same day.
-        w.press(app.on_support_admin_callback, f"supadm:reject:{PERSON}:coffee1:en", uid=ADMIN)
-        w.press(app.on_support_callback, "sup:pack:coffee1")
-        assert len(w.bot.to(ADMIN)) == 2, w.bot.to(ADMIN)
+        w.answer("reject", request)
+        assert w.ask() is not None and len(w.bot.to(ADMIN)) == 2
 
 
 def test_an_exception_nobody_caught_is_told_to_the_person_and_written_down():

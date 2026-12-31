@@ -130,6 +130,14 @@ The tests are offline: they import `app.py` and replace every outside call.
 - **There is no payment.** A person at the daily limit gets a button that sends a
   request to the admin's chat with the bot (Approve gives +50 requests for 30 days).
   `/donate` and its packs are not advertised until a real way to pay exists.
+- **The smallest pack approves itself after 10 minutes, once a person in 30 days**
+  (`AUTO_APPROVE_MINUTES`, `AUTO_APPROVE_EVERY_DAYS`; both have defaults in the code and
+  are set nowhere; 0 minutes switches it off). Without the 30 days the daily limit would
+  limit nothing. The request that waits lives in the person's row of the store, not in
+  memory: the timer started with a request dies with the container (five idle minutes
+  on dev, an hour on prod), so the same approval also happens when the person comes
+  back (a refused page, `/limits`, one more tap). An admin's Approve gives the bonus
+  only while that stored request waits.
 - **Some settings are set by hand on the Container Apps and are not in the workflow:**
   `ADMIN_USER_IDS`, `OCR_FALLBACK`, `FREE_DAILY_LIMIT` (dev). A deploy keeps them. A
   variable that exists only on dev does not exist on prod.

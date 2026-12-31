@@ -171,6 +171,7 @@ MESSAGES = {
         "support_custom": "💡 Custom amount flow is next. For now, use coffee cup packs.",
         "support_bonus_activated": "✅ Bonus activated: +{bonus} requests until {bonus_until}.",
         "support_payment_pending": "⏳ Your request has been sent to the bot's author. You will get a message here once it is approved.",
+        "support_request_auto": "⏳ Your request has been sent to the bot's author. If there is no answer in {minutes} min, the extra requests are added automatically: just send your page again.",
         "support_request_rejected": "❌ Your request for more was not approved. New free requests arrive at midnight UTC.",
         "precost_prompt": "⚠️ This file may consume about {cost} requests due to size/type. Continue?",
         "precost_continue_button": "✅ Continue",
@@ -225,6 +226,7 @@ MESSAGES = {
         "support_custom": "💡 Поток «своя сумма» будет следующим шагом. Пока используйте пакеты «чашка кофе».",
         "support_bonus_activated": "✅ Бонус активирован: +{bonus} запросов до {bonus_until}.",
         "support_payment_pending": "⏳ Запрос отправлен автору бота. Когда он его одобрит, вы получите сообщение здесь.",
+        "support_request_auto": "⏳ Запрос отправлен автору бота. Если за {minutes} мин ответа не будет, дополнительные запросы добавятся автоматически: просто отправьте страницу ещё раз.",
         "support_request_rejected": "❌ Просьба о дополнительных запросах не одобрена. Новые бесплатные запросы появятся в полночь по UTC.",
         "precost_prompt": "⚠️ Из-за размера/типа этот файл может списать около {cost} запросов. Продолжить?",
         "precost_continue_button": "✅ Продолжить",
@@ -281,6 +283,7 @@ MESSAGES = {
         "support_custom": "💡 Потік «своя сума» буде наступним кроком. Поки використовуйте пакети «чашка кави».",
         "support_bonus_activated": "✅ Бонус активовано: +{bonus} запитів до {bonus_until}.",
         "support_payment_pending": "⏳ Запит надіслано авторові бота. Коли він його схвалить, ви отримаєте повідомлення тут.",
+        "support_request_auto": "⏳ Запит надіслано авторові бота. Якщо за {minutes} хв відповіді не буде, додаткові запити додадуться автоматично: просто надішліть сторінку ще раз.",
         "support_request_rejected": "❌ Прохання про додаткові запити не схвалено. Нові безкоштовні запити з'являться опівночі за UTC.",
         "precost_prompt": "⚠️ Через розмір/тип цей файл може списати близько {cost} запитів. Продовжити?",
         "precost_continue_button": "✅ Продовжити",
@@ -329,6 +332,7 @@ MESSAGES = {
         "support_custom": "💡 El flujo de monto propio sera el siguiente paso. Por ahora usa los paquetes de taza de cafe.",
         "support_bonus_activated": "✅ Bono activado: +{bonus} solicitudes hasta {bonus_until}.",
         "support_payment_pending": "⏳ Tu solicitud se ha enviado al autor del bot. Recibirás un mensaje aquí cuando la apruebe.",
+        "support_request_auto": "⏳ Tu solicitud se ha enviado al autor del bot. Si no hay respuesta en {minutes} min, las solicitudes extra se añaden automáticamente: vuelve a enviar tu página.",
         "support_request_rejected": "❌ Tu petición de más solicitudes no fue aprobada. Habrá nuevas solicitudes gratis a medianoche UTC.",
         "precost_prompt": "⚠️ Este archivo puede consumir alrededor de {cost} solicitudes por tamano/tipo. Continuar?",
         "precost_continue_button": "✅ Continuar",
@@ -377,6 +381,7 @@ MESSAGES = {
         "support_custom": "💡 Der Flow fuer eigenen Betrag kommt als naechster Schritt. Nutze vorerst die Kaffeetassen-Pakete.",
         "support_bonus_activated": "✅ Bonus aktiviert: +{bonus} Anfragen bis {bonus_until}.",
         "support_payment_pending": "⏳ Deine Anfrage wurde an den Autor des Bots gesendet. Sobald er sie freigibt, bekommst du hier eine Nachricht.",
+        "support_request_auto": "⏳ Deine Anfrage wurde an den Autor des Bots gesendet. Kommt in {minutes} Min. keine Antwort, werden die zusätzlichen Anfragen automatisch hinzugefügt: Schick deine Seite dann einfach noch einmal.",
         "support_request_rejected": "❌ Deine Bitte um mehr Anfragen wurde nicht freigegeben. Neue kostenlose Anfragen gibt es um Mitternacht UTC.",
         "precost_prompt": "⚠️ Diese Datei kann wegen Groesse/Typ etwa {cost} Anfragen verbrauchen. Fortfahren?",
         "precost_continue_button": "✅ Fortfahren",
@@ -425,6 +430,7 @@ MESSAGES = {
         "support_custom": "💡 Le flux montant perso arrive ensuite. Pour l'instant, utilise les packs tasse de cafe.",
         "support_bonus_activated": "✅ Bonus activé : +{bonus} requêtes jusqu'au {bonus_until}.",
         "support_payment_pending": "⏳ Ta demande a été envoyée à l'auteur du bot. Tu recevras un message ici dès qu'il l'aura approuvée.",
+        "support_request_auto": "⏳ Ta demande a été envoyée à l'auteur du bot. Sans réponse d'ici {minutes} min, les requêtes supplémentaires sont ajoutées automatiquement : renvoie simplement ta page.",
         "support_request_rejected": "❌ Ta demande de requêtes supplémentaires n'a pas été approuvée. De nouvelles requêtes gratuites arrivent à minuit UTC.",
         "precost_prompt": "⚠️ Ce fichier peut consommer environ {cost} requetes selon sa taille/type. Continuer ?",
         "precost_continue_button": "✅ Continuer",
@@ -473,6 +479,7 @@ MESSAGES = {
         "support_custom": "💡 Scenariusz wlasnej kwoty bedzie nastepnym krokiem. Na razie uzyj pakietow kawa.",
         "support_bonus_activated": "✅ Bonus aktywowany: +{bonus} zapytań do {bonus_until}.",
         "support_payment_pending": "⏳ Prośba została wysłana do autora bota. Gdy ją zatwierdzi, dostaniesz tutaj wiadomość.",
+        "support_request_auto": "⏳ Prośba została wysłana do autora bota. Jeśli w ciągu {minutes} min nie będzie odpowiedzi, dodatkowe zapytania zostaną dodane automatycznie: po prostu wyślij stronę jeszcze raz.",
         "support_request_rejected": "❌ Prośba o więcej zapytań nie została zatwierdzona. Nowe darmowe zapytania pojawią się o północy UTC.",
         "precost_prompt": "⚠️ Ten plik moze zuzyc okolo {cost} zapytan przez rozmiar/typ. Kontynuowac?",
         "precost_continue_button": "✅ Kontynuuj",
@@ -521,6 +528,7 @@ MESSAGES = {
         "support_custom": "💡 O fluxo de valor proprio sera o proximo passo. Por enquanto use os pacotes de xicara de cafe.",
         "support_bonus_activated": "✅ Bônus ativado: +{bonus} pedidos até {bonus_until}.",
         "support_payment_pending": "⏳ Seu pedido foi enviado ao autor do bot. Você receberá uma mensagem aqui quando ele aprovar.",
+        "support_request_auto": "⏳ Seu pedido foi enviado ao autor do bot. Se não houver resposta em {minutes} min, os pedidos extras são adicionados automaticamente: é só enviar a página de novo.",
         "support_request_rejected": "❌ Sua solicitação de mais pedidos não foi aprovada. Novos pedidos grátis chegam à meia-noite UTC.",
         "precost_prompt": "⚠️ Este arquivo pode consumir cerca de {cost} pedidos por tamanho/tipo. Continuar?",
         "precost_continue_button": "✅ Continuar",
@@ -663,15 +671,14 @@ async def _answer_callback(query, *args, **kwargs) -> None:
         logger.info(f"The answer to a button tap was not accepted, the tap is handled anyway: {ex!r}")
 
 
-# Requests for more that an admin has already answered, by (chat, message) of
-# the admin's message, and who has a request waiting (user id -> UTC day).
 # While the container wakes up a button shows nothing for half a minute, so
-# people tap it again; every tap arrives as its own update. Without these two,
-# three taps on Approve gave the bonus three times, and three taps on "ask for
-# more" put three requests into the admin's chat. Kept in memory: after a
-# restart the first tap has already taken the buttons off the admin's message.
+# people tap it again, and every tap arrives as its own update. Three taps on
+# Approve gave the bonus three times, and three taps on "ask for more" put three
+# requests into the admin's chat. The request that waits is kept in the person's
+# row of the store (see _stored_request): it is the truth about what may still
+# be approved, also after a restart. This dict only remembers, inside one
+# process, which verdict an admin's message already carries.
 _closed_requests = {}       # (chat id, message id) -> the verdict written into that message
-_waiting_requests = {}
 
 
 def _request_key(query):
@@ -860,6 +867,16 @@ class _MemoryStore:
         u["bonus_credits"] = str(max(0, int(bonus_credits or 0)))
         u["bonus_until"] = bonus_until or ""
 
+    def set_request(self, user_id, pack, at, auto, msgs):
+        u = self._d.setdefault(user_id, {})
+        u["req_pack"] = pack or ""
+        u["req_at"] = str(int(at or 0))
+        u["req_auto"] = "1" if auto else ""
+        u["req_msgs"] = msgs or ""
+
+    def set_auto_approved(self, user_id, at):
+        self._d.setdefault(user_id, {})["auto_at"] = str(int(at or 0))
+
     def set_unlimited(self, user_id, on):
         u = self._d.setdefault(user_id, {})
         if on:
@@ -918,7 +935,10 @@ class _TableStore:
                     "daily_used": e.get("daily_used") or "0",
                     "bonus_credits": e.get("bonus_credits") or "0",
                     "bonus_until": e.get("bonus_until") or "",
-                    "unlimited": e.get("unlimited") or ""}
+                    "unlimited": e.get("unlimited") or "",
+                    "req_pack": e.get("req_pack") or "", "req_at": e.get("req_at") or "0",
+                    "req_auto": e.get("req_auto") or "", "req_msgs": e.get("req_msgs") or "",
+                    "auto_at": e.get("auto_at") or "0"}
         except ResourceNotFoundError:
             return {}
         except Exception as ex:
@@ -954,6 +974,13 @@ class _TableStore:
     def set_awaiting_feedback(self, user_id, on):
         # Persisted so a /feedback prompt survives scale-to-zero and replica switches.
         self._upsert(user_id, awaiting_fb=int(time.time()) if on else 0)
+
+    def set_request(self, user_id, pack, at, auto, msgs):
+        self._upsert(user_id, req_pack=pack or "", req_at=str(int(at or 0)),
+                     req_auto="1" if auto else "", req_msgs=msgs or "")
+
+    def set_auto_approved(self, user_id, at):
+        self._upsert(user_id, auto_at=str(int(at or 0)))
 
     def set_unlimited(self, user_id, on):
         self._upsert(user_id, unlimited="1" if on else "")
@@ -2072,6 +2099,117 @@ def _estimate_request_cost(file_type: str, file_size_kb: Optional[int]) -> int:
 LIMIT_REQUEST_PACK = "coffee1"
 
 
+# A request for the smallest pack approves itself when no admin has answered in
+# this many minutes (owner's decision, 2026-12-31: he is not always at hand).
+# 0 switches it off, and every request waits for an admin.
+AUTO_APPROVE_MINUTES = max(0, int(os.environ.get("AUTO_APPROVE_MINUTES", "10")))
+AUTO_APPROVE_PACK = LIMIT_REQUEST_PACK
+# Only once a person in this many days (the pack lasts 30). Without it the daily
+# limit would limit nothing: ask, wait ten minutes, get 50 more, and again. The
+# next request of the same person waits for an admin, who then sees a regular reader.
+AUTO_APPROVE_EVERY_DAYS = max(0, int(os.environ.get("AUTO_APPROVE_EVERY_DAYS", "30")))
+
+
+def _now_ts() -> int:
+    return int(time.time())
+
+
+def _stored_request(row: dict):
+    """The request for more that waits in a person's row of the store, or None.
+
+    {"pack", "at" (when it was asked, epoch seconds), "auto" (approves itself
+    when due), "msgs" (the admins' messages that carry its buttons)}."""
+    pack = str(row.get("req_pack") or "").strip()
+    at = _to_int(row.get("req_at"), 0)
+    if not pack or not at:
+        return None
+    msgs = []
+    for item in str(row.get("req_msgs") or "").split(","):
+        chat_id, _, message_id = item.partition(":")
+        if chat_id.lstrip("-").isdigit() and message_id.isdigit():
+            msgs.append((int(chat_id), int(message_id)))
+    return {"pack": pack, "at": at, "auto": str(row.get("req_auto") or "") == "1", "msgs": msgs}
+
+
+def _auto_approval_open(row: dict) -> bool:
+    """Whether this person's next request for the smallest pack approves itself."""
+    if not AUTO_APPROVE_MINUTES:
+        return False
+    last = _to_int(row.get("auto_at"), 0)
+    return not last or _now_ts() - last >= AUTO_APPROVE_EVERY_DAYS * 86400
+
+
+def _request_sent_text(ui_lang: str, auto: bool) -> str:
+    if auto:
+        return t_lang(ui_lang, "support_request_auto", minutes=AUTO_APPROVE_MINUTES)
+    return t_lang(ui_lang, "support_payment_pending")
+
+
+async def _settle_due_request(bot, user_id: int, ui_lang: str) -> bool:
+    """Approve the person's waiting request if it approves itself and its
+    minutes have passed. True when the bonus was given now.
+
+    Called by the timer started with the request and, because a container that
+    restarts or goes to sleep loses that timer, also whenever the person comes
+    back: a refused page, /limits, one more tap on the button. The text they got
+    says "send your page again", and that is true on both paths.
+
+    From the first line to the end of the bookkeeping nothing is awaited, so the
+    timer and a handler cannot both give the bonus."""
+    if not AUTO_APPROVE_MINUTES:
+        return False
+    waiting = _stored_request(user_store.get_user(user_id) or {})
+    if not waiting or not waiting["auto"] or _now_ts() - waiting["at"] < AUTO_APPROVE_MINUTES * 60:
+        return False
+    pack = SUPPORT_PACKS.get(waiting["pack"])
+    if not pack:
+        return False
+    _load_quota(user_id)                                # drops an expired bonus, as the grant will
+    had = _stored_bonus(user_id)
+    snap = _grant_bonus_credits(user_id, bonus=pack["bonus"], days=pack["days"])
+    if _stored_bonus(user_id) < had + pack["bonus"]:
+        logger.error("An automatic approval was not saved; the request stays open.")
+        return False
+    user_store.set_request(user_id, "", 0, False, "")
+    user_store.set_auto_approved(user_id, _now_ts())
+    log_growth_event(user_id, event_type="support_bonus_granted", source=f"auto:{waiting['pack']}")
+    verdict = f"Approved automatically: user {user_id}, pack {waiting['pack']}."
+    for key in waiting["msgs"]:
+        _remember_closed_request(key, verdict)
+
+    for chat_id, message_id in waiting["msgs"]:
+        try:
+            await bot.edit_message_text(verdict, chat_id=chat_id, message_id=message_id)
+        except Exception as ex:
+            logger.warning(f"automatic approval: the admin's message was not edited: {ex!r}")
+    try:
+        await bot.send_message(
+            user_id,
+            t_lang(ui_lang, "support_bonus_activated").format(
+                bonus=pack["bonus"], bonus_until=(snap["bonus_until"] or "-")))
+    except Exception as ex:
+        logger.warning(f"automatic approval: the person could not be told: {ex!r}")
+    return True
+
+
+_auto_approval_tasks = set()
+
+
+def _start_auto_approval(bot, user_id: int, ui_lang: str) -> None:
+    """The timer of one request. Best effort: it lives only as long as this
+    container does (an hour of idle on prod, five minutes on dev)."""
+    async def later():
+        try:
+            await asyncio.sleep(AUTO_APPROVE_MINUTES * 60 + 1)
+            await _settle_due_request(bot, user_id, ui_lang)
+        except Exception as ex:
+            logger.error(f"The automatic approval failed: {ex!r}")
+
+    task = asyncio.get_running_loop().create_task(later())
+    _auto_approval_tasks.add(task)
+    task.add_done_callback(_auto_approval_tasks.discard)
+
+
 def _can_ask_for_more() -> bool:
     """Whether a refused user is offered the "ask for more" button.
 
@@ -2131,6 +2269,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 
 
 async def limits_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await _settle_due_request(context.bot, update.effective_user.id, resolve_ui_lang(update))
     snap = _load_quota(update.effective_user.id)
     await update.message.reply_text(
         t(
@@ -2602,6 +2741,9 @@ async def handle_file(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         return
 
     ok, snap = _consume_quota(user_id, cost=cost)
+    if not ok and await _settle_due_request(context.bot, user_id, resolve_ui_lang(update)):
+        # The person's request for more had waited its minutes: the bonus is in.
+        ok, snap = _consume_quota(user_id, cost=cost)
     if not ok:
         text, keyboard = _limit_reached_reply(update, snap, cost)
         await update.message.reply_text(text, reply_markup=keyboard)
@@ -2639,6 +2781,8 @@ async def on_precost_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
 
     cost = int(pending.get("cost") or 1)
     ok, snap = _consume_quota(user_id, cost=cost)
+    if not ok and await _settle_due_request(context.bot, user_id, resolve_ui_lang(update)):
+        ok, snap = _consume_quota(user_id, cost=cost)
     if not ok:
         context.user_data.pop("pending_precost", None)
         text, keyboard = _limit_reached_reply(update, snap, cost)
@@ -3041,39 +3185,64 @@ async def on_support_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         ui_lang = resolve_ui_lang(update)
         log_growth_event(user_id, event_type="support_pack_click", source=pack_key)
         if SUPPORT_PAYMENT_MODE == "admin_stub":
+            chat_id = update.effective_chat.id
+            # The minutes of an earlier request may have passed: then this tap is its answer.
+            if await _settle_due_request(context.bot, user_id, ui_lang):
+                return
+            row = user_store.get_user(user_id) or {}
+            waiting = _stored_request(row)
+            if waiting and (waiting["auto"] or _now_ts() - waiting["at"] < 86400):
+                # The request is already in the admin's chat: say so again and
+                # do not send a second one. One that waits for an admin can be
+                # asked again after a day.
+                await context.bot.send_message(chat_id, _request_sent_text(ui_lang, waiting["auto"]))
+                return
+            auto = pack_key == AUTO_APPROVE_PACK and _auto_approval_open(row)
+            asked_at = _now_ts()
+            # Saved before anybody is told: what waits in the store is what can
+            # be approved later, by an admin or by itself.
+            user_store.set_request(user_id, pack_key, asked_at, auto, "")
+            if not _stored_request(user_store.get_user(user_id) or {}):
+                logger.error("A request for more could not be saved.")
+                await context.bot.send_message(chat_id, t(update, "generic_error"))
+                return
             admin_text = (
                 f"Support approval requested\n"
                 f"User: {user_id}\n"
                 f"Pack: {pack_key}\n"
                 f"Bonus: +{pack['bonus']} / {pack['days']} days"
             )
-            if _waiting_requests.get(user_id) == _utc_today():
-                # The request is already in the admin's chat: say so again and
-                # do not send a second one.
-                await context.bot.send_message(update.effective_chat.id, t(update, "support_payment_pending"))
-                return
-            # The admins first: the person is told "sent to the author" only
+            if auto:
+                admin_text += f"\nApproves itself in {AUTO_APPROVE_MINUTES} min unless you answer."
+            elif pack_key == AUTO_APPROVE_PACK and AUTO_APPROVE_MINUTES:
+                admin_text += (f"\nWaits for you: this person already had an automatic pack "
+                               f"in the last {AUTO_APPROVE_EVERY_DAYS} days.")
+            # The admins next: the person is told "sent to the author" only
             # when the request has in fact reached somebody.
-            delivered = 0
+            delivered, msgs = 0, []
             for aid in ADMIN_USER_IDS:
                 try:
-                    await context.bot.send_message(
+                    sent = await context.bot.send_message(
                         chat_id=int(aid),
                         text=admin_text,
                         reply_markup=_build_support_admin_keyboard(user_id, pack_key, ui_lang),
                     )
                     delivered += 1
+                    if getattr(sent, "message_id", None) is not None:
+                        msgs.append(f"{int(aid)}:{sent.message_id}")
                 except Exception as ex:
                     logger.warning(f"support admin notify failed ({aid}): {ex!r}")
             if not delivered:
+                user_store.set_request(user_id, "", 0, False, "")
                 logger.error("A request for more requests reached no admin.")
-                await context.bot.send_message(update.effective_chat.id, t(update, "generic_error"))
+                await context.bot.send_message(chat_id, t(update, "generic_error"))
                 return
-            if len(_waiting_requests) >= 2048:
-                _waiting_requests.clear()
-            _waiting_requests[user_id] = _utc_today()
-            log_growth_event(user_id, event_type="support_request_created", source=pack_key)
-            await context.bot.send_message(update.effective_chat.id, t(update, "support_payment_pending"))
+            user_store.set_request(user_id, pack_key, asked_at, auto, ",".join(msgs))
+            log_growth_event(user_id, event_type="support_request_created",
+                             source=f"{pack_key}:auto" if auto else pack_key)
+            await context.bot.send_message(chat_id, _request_sent_text(ui_lang, auto))
+            if auto:
+                _start_auto_approval(context.bot, user_id, ui_lang)
             return
 
         snap = _grant_bonus_credits(user_id, bonus=pack["bonus"], days=pack["days"])
@@ -3129,6 +3298,19 @@ async def on_support_admin_callback(update: Update, context: ContextTypes.DEFAUL
             logger.info(f"A repeated tap on an answered request: {ex!r}")
         return
 
+    waiting = _stored_request(user_store.get_user(target_user_id) or {})
+    if not waiting or waiting["pack"] != pack_key:
+        # Nothing of this kind waits for this person: the request approved
+        # itself, or it was answered from another message, and this process no
+        # longer remembers it (a restart). Giving the bonus here would give it twice.
+        text = f"Already answered: user {target_user_id}, pack {pack_key}."
+        _remember_closed_request(key, text)
+        try:
+            await query.edit_message_text(text)
+        except Exception as ex:
+            logger.info(f"A tap on a request that no longer waits: {ex!r}")
+        return
+
     async def close_request(verdict: str) -> None:
         # The admin's message loses its buttons before anything is sent to the
         # person. A person who blocked the bot cannot be written to; if that
@@ -3136,7 +3318,7 @@ async def on_support_admin_callback(update: Update, context: ContextTypes.DEFAUL
         # the bonus a second time.
         text = f"{verdict}: user {target_user_id}, pack {pack_key}."
         _remember_closed_request(key, text)
-        _waiting_requests.pop(target_user_id, None)     # answered: the person may ask again today
+        user_store.set_request(target_user_id, "", 0, False, "")    # answered: the person may ask again
         try:
             await query.edit_message_text(text)
         except Exception as ex:
