@@ -137,7 +137,10 @@ The tests are offline: they import `app.py` and replace every outside call.
   memory: the timer started with a request dies with the container (five idle minutes
   on dev, an hour on prod), so the same approval also happens when the person comes
   back (a refused page, `/limits`, one more tap). An admin's Approve gives the bonus
-  only while that stored request waits.
+  only while that stored request waits. A rejection, and an Approve by hand of a request
+  that would have approved itself, both count as that person's automatic pack for the
+  30 days. The store logs a failed write and goes on, so every step that gives
+  something reads back what it wrote.
 - **Some settings are set by hand on the Container Apps and are not in the workflow:**
   `ADMIN_USER_IDS`, `OCR_FALLBACK`, `FREE_DAILY_LIMIT` (dev). A deploy keeps them. A
   variable that exists only on dev does not exist on prod.
