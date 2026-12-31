@@ -178,7 +178,10 @@ python qa/analyze.py qa/results/run-YYYYMMDD-HHMMSS.json
   drawn pages), `test_normalize.py` (text clean-up), `test_speech_tier.py` (the free
   Speech resource first, the paid one when it refuses), `test_log_filter.py` (no
   Telegram token in the logs), `test_prod_stats.py` (the reports of
-  `tools/prod_stats.py`). Run each with `python qa/<name>.py`.
+  `tools/prod_stats.py`), `test_redact.py` (`tools/redact.py`: no token or key in
+  what a tool prints into a chat), `test_limits.py` (what a person hears at the
+  daily limit, the request for more and its approval, and that every interface
+  text exists in all 8 languages). Run each with `python qa/<name>.py`.
 - `bench_engines.py`, `bench_score.py` — side-by-side comparison of OCR engines
   (see "Comparing OCR engines").
 - `generate_corpus.py` — synthetic multilingual corpus generator (Pillow).

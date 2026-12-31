@@ -8,7 +8,8 @@ hand-written queries. These are those queries, kept in one place.
 
 It only reads (App Insights, Log Analytics, Azure Monitor metrics, Cost Management)
 through the `az` CLI, so it needs `az login` and nothing else. User ids never appear in the
-output: counts only, and ids inside error messages are masked.
+output: counts only, and ids inside error messages are masked. Log text goes through
+tools/redact.py first, so a token or a key in a log line is not printed either.
 
 Usage:
     python tools/prod_stats.py usage   [--env prod|dev] [--days 30]
@@ -18,6 +19,7 @@ Usage:
     python tools/prod_stats.py warm        # cold starts and replica hours vs the free grant
     python tools/prod_stats.py starts      # each cold start: image size, pull time, time to start
     python tools/prod_stats.py cost        # by service and meter, this month and the previous one
+    python tools/prod_stats.py logs [--tail 80] [--grep REGEX]   # the container's console log, masked
 """
 import argparse
 import json
@@ -29,6 +31,9 @@ import sys
 import tempfile
 import time
 from datetime import datetime, timedelta, timezone
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import redact  # noqa: E402
 
 RESOURCE_GROUP = os.environ.get("YONCHEE_RG", "younchee-bot-rg")
 APP_INSIGHTS = os.environ.get("YONCHEE_APPINSIGHTS", "yonchee-app-insights")
@@ -214,7 +219,12 @@ def cmd_engine(env, days):
 
 
 def _mask(text):
-    return re.sub(r"\d{6,}", "#", text)
+    """Log text that may be printed: secrets hidden first, then Telegram ids (any
+    long number). The older version knew only the numbers: it turned a bot token
+    into `#:<the secret half>`, which is how a token got into a chat on 2026-12-30."""
+    if "redactor" not in _cache:
+        _cache["redactor"] = redact.Redactor(project_dir=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    return re.sub(r"(?<![\d.])\d{6,}", "#", _cache["redactor"].text(text))
 
 
 def cmd_errors(env, days):
@@ -229,6 +239,31 @@ def cmd_errors(env, days):
                "by msg=substring(message, 0, 110) | order by n desc | take 15")
     print("\nerror log lines:")
     table(["n", "last_utc", "message"], [[n, last, _mask(msg.replace("\n", " "))] for msg, n, last in rows])
+
+
+def az_text(*args):
+    """Run `az` for plain text (a log). Returns the exit code and stdout with stderr."""
+    exe = shutil.which("az")
+    if not exe:
+        sys.exit("az CLI not found. Install it and run `az login`.")
+    run = subprocess.run([exe, *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    return run.returncode, run.stdout + run.stderr
+
+
+def cmd_logs(env, tail, grep):
+    """The console log of the running container. This is the only way a log line
+    should reach a terminal or a chat: masked here, whatever the exit code, so
+    nobody has to remember a mask of their own. Non-Latin text may come out
+    mangled: `az` prints through the console code page on Windows."""
+    code, text = az_text("containerapp", "logs", "show", "-g", RESOURCE_GROUP,
+                         "-n", APP_NAME.format(env=env), "--tail", str(tail), "--format", "text")
+    lines = _mask(text).splitlines()
+    if grep:
+        wanted = re.compile(grep)
+        lines = [line for line in lines if wanted.search(line)]
+    print("\n".join(lines) if lines else "(no lines)")
+    if code:
+        sys.exit(f"az containerapp logs show exited with {code}")
 
 
 def cmd_warm(env, days):
@@ -372,11 +407,16 @@ COMMANDS = {"usage": cmd_usage, "latency": cmd_latency, "engine": cmd_engine,
 
 def main():
     ap = argparse.ArgumentParser(description="Read-only stats for the Yonchee bot.")
-    ap.add_argument("command", choices=sorted(COMMANDS))
+    ap.add_argument("command", choices=sorted([*COMMANDS, "logs"]))
     ap.add_argument("--env", choices=["prod", "dev"], default="prod")
     ap.add_argument("--days", type=int, default=30)
+    ap.add_argument("--tail", type=int, default=80, help="logs: how many of the last lines (300 at most)")
+    ap.add_argument("--grep", help="logs: print only the lines that match this regular expression")
     args = ap.parse_args()
-    COMMANDS[args.command](args.env, args.days)
+    if args.command == "logs":
+        cmd_logs(args.env, args.tail, args.grep)
+    else:
+        COMMANDS[args.command](args.env, args.days)
 
 
 if __name__ == "__main__":

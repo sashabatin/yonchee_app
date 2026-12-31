@@ -48,12 +48,16 @@ names of the test bots. Read it first.
 .venv/Scripts/python.exe qa/test_extract_rescue.py
 .venv/Scripts/python.exe qa/test_llm_ocr.py
 .venv/Scripts/python.exe qa/test_speech_tier.py
+.venv/Scripts/python.exe qa/test_redact.py
+.venv/Scripts/python.exe qa/test_limits.py           # the daily limit, the request for more, the 8 languages
 python tools/prod_stats.py engine  --days 3          # Azure Read vs Claude, per day
 python tools/prod_stats.py latency --days 3          # processing time and waiting time
 python tools/prod_stats.py errors  --env dev
 python tools/prod_stats.py starts                    # cold starts: image size, pull time
 python tools/prod_stats.py warm                      # replica hours against the free grant
 python tools/prod_stats.py cost                      # the bill by meter
+python tools/prod_stats.py logs --env dev --grep "is up"   # the container log, secrets masked
+python tools/redact.py --count <folder>              # how many secrets a folder holds, no values
 ```
 
 The tests are offline: they import `app.py` and replace every outside call.
@@ -74,6 +78,13 @@ The tests are offline: they import `app.py` and replace every outside call.
 - **Secrets.** Never open, print or search inside `.env`. Name variables, never values.
   Say the same in every prompt for a subagent: one critic once printed a key into its
   transcript after a repo-wide search.
+  Every tool result passes through `tools/redact.py` before Claude sees it (`hooks` in
+  `.claude/settings.json`): the values of `.env` and anything shaped like a token or a
+  key come out as `<hidden:...>`. It is a net, not a licence. It cannot hide the output
+  of a command that fails (it only reports it), and it cannot know a secret that is
+  neither in `.env` nor of a known shape. So: read a container log only with
+  `python tools/prod_stats.py logs`, move a secret with a pipe that never prints it,
+  and never write a mask by hand for one command.
 - **Private data.** The repository is public. Template photos and their reference texts
   stay on the owner's machine (`qa/corpus/images/`, `qa/corpus/expected.local/`).
   Telegram ids, the dev bot's name and the test account's name never go into git.
@@ -84,6 +95,27 @@ The tests are offline: they import `app.py` and replace every outside call.
 
 ## Things that have gone wrong before
 
+- **A mask written by hand let a bot token into a chat.** On 2026-12-30 a line of the
+  dev bot's log was printed with a `sed` mask that knew the token as `<id>:<secret>`.
+  The line had it URL-encoded (`<id>%3A<secret>`), so the id was hidden and the secret
+  half was not; the token had to be revoked. The bot also should not have logged it
+  (`SensitiveDataFilter` in `app.py` knew only the first form). Masking now lives in
+  one tested place, `tools/redact.py` (`qa/test_redact.py`); a new kind of secret goes
+  there with a test, not into a one-off command.
+
+- **A button pressed while the container slept did nothing.** Every button handler
+  began with `await query.answer()`. Telegram refuses that answer when the tap is some
+  seconds old ("Query is too old"), and a tap that wakes the container up always is.
+  The exception ended the handler in its first line: on 2026-12-31 the owner pressed
+  Approve on dev and got neither the bonus nor a word; prod lost two taps the same way
+  on 2026-12-23. `prod_stats errors` showed nothing, because the library's line about
+  an uncaught exception never left the container log. Now a tap is answered through
+  `_answer_callback`, which cannot raise, and `_on_error` writes any uncaught exception
+  where the report looks and tells the person. A button that shows nothing for half a
+  minute gets tapped again, and every tap is its own update: a tap that gives or sends
+  something has to be safe to repeat. The approval and the request for more are;
+  "Listen to mission" sends its audio once per tap.
+
 - **A check that looked at pixels sent good pages to the second reader for six months.**
   Any change to `_rescue_reason`, `_page_text_cells` or `_llm_text_accepted` must be run on
   real photos (`qa/ink_bench.py`), not only on clean scans.
@@ -91,7 +123,29 @@ The tests are offline: they import `app.py` and replace every outside call.
   one stray fragment must not switch the voice.
 - **Handlers are async, the SDKs are not.** A blocking call inside a handler stalls the
   bot and Telegram sends the update again. Use `asyncio.to_thread`.
-- **Interface texts exist in 8 languages** (`MESSAGES`). A new key goes into each.
+- **Interface texts exist in 8 languages** (`MESSAGES`). A new key goes into each;
+  `qa/test_limits.py` fails on a key that a language lacks. The message about the daily
+  limit lived only in English and Russian for half a year. Six texts of the first
+  screen are still English in six languages: the test lists them.
+- **There is no payment.** A person at the daily limit gets a button that sends a
+  request to the admin's chat with the bot (Approve gives +50 requests for 30 days).
+  `/donate` and its packs are not advertised until a real way to pay exists.
+- **The smallest pack approves itself after 10 minutes, once a person in 30 days**
+  (`AUTO_APPROVE_MINUTES`, `AUTO_APPROVE_EVERY_DAYS`; both have defaults in the code and
+  are set nowhere; 0 minutes switches it off). Without the 30 days the daily limit would
+  limit nothing. The request that waits lives in the person's row of the store, not in
+  memory: the timer started with a request dies with the container (five idle minutes
+  on dev, an hour on prod), so the same approval also happens when the person comes
+  back (a refused page, `/limits`, one more tap). An admin's Approve gives the bonus
+  only while that stored request waits. A rejection, and an Approve by hand of a request
+  that would have approved itself, both count as that person's automatic pack for the
+  30 days.
+- **The store never raises.** `_TableStore` logs a failed write and goes on, and a
+  failed read comes back as an empty row. An empty row used to be taken for "a new
+  day" and written back, which wiped the person's bonus. Now `user_store.last_read_ok`
+  says whether the last read was answered: after a failed read nothing is written,
+  and every step that gives or refuses something reads back what it wrote and treats
+  "no answer" as unknown, never as "not there".
 - **Some settings are set by hand on the Container Apps and are not in the workflow:**
   `ADMIN_USER_IDS`, `OCR_FALLBACK`, `FREE_DAILY_LIMIT` (dev). A deploy keeps them. A
   variable that exists only on dev does not exist on prod.

@@ -27,7 +27,25 @@
     "ask": [
       "Bash(gh secret set *)",
       "Bash(gh secret delete *)",
-      "Bash(gh variable set *)"
+      "Bash(gh variable set *)",
+      "Bash(az *keys list*)",
+      "Bash(az *list-keys*)",
+      "Bash(az *show-connection-string*)",
+      "Bash(az *--show-values*)",
+      "Bash(az *secret show*)",
+      "Bash(az *credential show*)",
+      "Bash(az account get-access-token*)",
+      "Bash(ant *print-credentials*)",
+      "Bash(gh auth token*)",
+      "PowerShell(az *keys list*)",
+      "PowerShell(az *list-keys*)",
+      "PowerShell(az *show-connection-string*)",
+      "PowerShell(az *--show-values*)",
+      "PowerShell(az *secret show*)",
+      "PowerShell(az *credential show*)",
+      "PowerShell(az account get-access-token*)",
+      "PowerShell(ant *print-credentials*)",
+      "PowerShell(gh auth token*)"
     ],
     "deny": [
       "Read(**/.env)",
@@ -61,7 +79,35 @@
       "PowerShell(Get-Content*.env*)",
       "PowerShell(cat*.env*)",
       "PowerShell(type*.env*)",
-      "PowerShell(Select-String*.env*)"
+      "PowerShell(Select-String*.env*)",
+      "Bash(az containerapp logs*)",
+      "PowerShell(az containerapp logs*)"
+    ]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": ["${CLAUDE_PROJECT_DIR}/tools/redact.py", "--hook"],
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": ["${CLAUDE_PROJECT_DIR}/tools/redact.py", "--hook"],
+            "timeout": 30
+          }
+        ]
+      }
     ]
   },
   "env": {
