@@ -868,7 +868,13 @@ def _note_ui_lang(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if user is None:
         return
     tg = _tg_code(user.language_code)
+    started = time.monotonic()
     row = user_store.get_user_quick(user.id) or {}
+    took = time.monotonic() - started
+    if took >= SLOW_READ_SECONDS:
+        # Every handler waited for this. The person sees the same pause when
+        # Telegram is slow, and nothing else in the log tells the two apart.
+        logger.warning(f"The read ahead of the handlers took {took:.1f} s")
     if not user_store.last_read_ok:
         # Unknown is not "nothing chosen": what this process learned earlier
         # stays, and nothing is written on an answer that did not come.
@@ -1187,6 +1193,7 @@ QUICK_READ_LIMITS = {
     "connection_timeout": 3, "read_timeout": 5,
     "retry_total": 1, "retry_connect": 1, "retry_read": 1, "retry_status": 0,
 }
+SLOW_READ_SECONDS = 1.0     # such a read is written to the log (_note_ui_lang)
 
 
 class _TableStore:

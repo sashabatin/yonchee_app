@@ -48,6 +48,23 @@ Speech. It is the only check that sees what the listener gets.
 5. Read the server side: `python tools/prod_stats.py engine --env dev --days 1` and
    `errors --env dev --days 1`.
 
+## Commands and buttons
+
+Everything that is not a page (`/start`, `/interface`, `/limits`, a button under a
+message) goes through `scripts/say_or_tap.js`. Say what to do with `browser_evaluate`:
+`() => { window.__act = [ { say: '/interface' }, { tap: 'Deutsch' } ]; }`, then call the
+script with `browser_run_code_unsafe` (`filename`). It returns one entry per step: what the
+bot sent, the buttons, and for a tap the text the tapped message was edited into. Put
+several steps into one call: the tool prints the whole script every time.
+
+- `first` is the seconds until the answer was seen, `sec` until the message stopped
+  changing (Telegram Web redraws it), so compare `first`.
+- The seconds measured here include the way through Telegram in both directions. What
+  the bot itself took is in its log: a line `The read ahead of the handlers took`
+  appears when the storage was slow, and the lines of one handler show how long it ran.
+- The interface language of the test account is left on "Automatic" at the end of a
+  run, or the next run starts in another language.
+
 ## Sets
 
 - Short (after every deploy): `ukr2.png`, `rus.png`, one phone photo

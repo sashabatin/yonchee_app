@@ -666,6 +666,32 @@ def test_an_update_without_a_user_touches_nothing():
         assert store.reads == 0 and errors == [] and app._ui_langs == {}, errors
 
 
+def test_a_slow_read_ahead_of_the_handlers_is_written_down():
+    # Every handler waits for this read, and the person sees the same pause
+    # whether the storage or Telegram is slow: only this line tells them apart.
+    said = []
+
+    class _Log:
+        def warning(self, message):
+            said.append(message)
+
+        def __getattr__(self, name):
+            return lambda *a, **k: None
+
+    w = _World()
+    w.new["logger"] = _Log()
+    w.new["SLOW_READ_SECONDS"] = 0          # every read counts as slow
+    with w:
+        _arrive(w)
+        assert [m for m in said if "read ahead of the handlers took" in m], said
+    said.clear()
+    w = _World()
+    w.new["logger"] = _Log()
+    with w:
+        _arrive(w)                          # a read from memory is not slow
+        assert said == [], said
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:
