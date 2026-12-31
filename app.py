@@ -1996,7 +1996,9 @@ def _load_quota(user_id: int):
         bonus_until = ""
         changed = True
 
-    if changed:
+    # After a read that failed the row above is empty, which is "unknown" and
+    # not "a new day": writing it back would wipe the person's bonus.
+    if changed and user_store.last_read_ok:
         try:
             user_store.set_quota_state(user_id, quota_day, daily_used, bonus_credits, bonus_until)
         except Exception as ex:
@@ -2030,6 +2032,11 @@ def _consume_quota(user_id: int, cost: int = 1):
     """Spend daily free quota first, then bonus credits. Returns (ok, snapshot)."""
     snap = _load_quota(user_id)
     if cost <= 0 or snap.get("unlimited"):
+        return True, snap
+    if not user_store.last_read_ok:
+        # The store did not answer. The page is read, as it was before, but
+        # nothing is written: the counters in the row are not known, and a
+        # write would put zeros over the person's bonus.
         return True, snap
     free_left = snap["free_left"]
     bonus = snap["bonus_credits"]
@@ -2066,6 +2073,8 @@ def _grant_bonus_credits(user_id: int, bonus: int, days: int):
         return _load_quota(user_id)
 
     snap = _load_quota(user_id)
+    if not user_store.last_read_ok:
+        return snap         # unknown row: adding to it would overwrite what is there
     today = _utc_today()
     cur_until = (snap.get("bonus_until") or "").strip()
     if cur_until and cur_until >= today:
@@ -2175,25 +2184,40 @@ async def _settle_due_request(bot, user_id: int, ui_lang: str) -> bool:
     pack = SUPPORT_PACKS.get(waiting["pack"])
     if not pack:
         return False
+    raw_msgs = str(row.get("req_msgs") or "")
     # _load_quota also drops an expired bonus, as the grant will.
-    if _load_quota(user_id).get("unlimited") or not _auto_approval_open(row):
-        # Made unlimited since they asked, or this period's pack is already
-        # given or refused (the request outlived a write that failed). Nothing
-        # to give, and the request must not wait for ever.
-        user_store.set_request(user_id, "", 0, False, "")
+    if _load_quota(user_id).get("unlimited"):
+        user_store.set_request(user_id, "", 0, False, "")       # nothing to add to "no limit"
+        return False
+    if not _auto_approval_open(row):
+        # This period's pack is already given or refused, or an attempt wrote
+        # its mark and then failed. The request cannot approve itself any more;
+        # it stays in the row for an admin, whose message still has its buttons.
+        user_store.set_request(user_id, waiting["pack"], waiting["at"], False, raw_msgs)
         return False
     # The mark first, and read back: whatever fails or repeats below, a second
-    # automatic pack in the same thirty days is then impossible.
+    # automatic pack in the same thirty days is then impossible. Every read
+    # below is checked for "the store did not answer": an empty answer would
+    # otherwise pass for "not saved" and the next attempt would give again.
     now, before = _now_ts(), _to_int(row.get("auto_at"), 0)
     user_store.set_auto_approved(user_id, now)
-    if _to_int((user_store.get_user(user_id) or {}).get("auto_at"), 0) != now:
+    marked = user_store.get_user(user_id) or {}
+    if not user_store.last_read_ok or _to_int(marked.get("auto_at"), 0) != now:
         logger.error("An automatic approval could not be marked; nothing was given.")
+        user_store.set_auto_approved(user_id, before)           # the person keeps their turn
         return False
-    had = _stored_bonus(user_id)
+    had = _to_int(marked.get("bonus_credits"), 0)
     snap = _grant_bonus_credits(user_id, bonus=pack["bonus"], days=pack["days"])
-    if _stored_bonus(user_id) < had + pack["bonus"]:
+    given = user_store.get_user(user_id) or {}
+    if not user_store.last_read_ok:
+        # Unknown whether the bonus is in. The mark stays and the request goes:
+        # a person who has to ask the admin is the smaller harm than a second pack.
+        logger.error("An automatic approval could not be checked; its request is closed without a message.")
+        user_store.set_request(user_id, "", 0, False, "")
+        return False
+    if _to_int(given.get("bonus_credits"), 0) < had + pack["bonus"]:
         logger.error("An automatic approval was not saved; the request stays open.")
-        user_store.set_auto_approved(user_id, before)   # the person keeps their turn
+        user_store.set_auto_approved(user_id, before)           # the person keeps their turn
         return False
     user_store.set_request(user_id, "", 0, False, "")
     log_growth_event(user_id, event_type="support_bonus_granted", source=f"auto:{waiting['pack']}")
@@ -3244,9 +3268,20 @@ async def on_support_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             # be approved later, by an admin or by itself. Read back as this very
             # request: an older one in the row must not pass for it.
             user_store.set_request(user_id, pack_key, asked_at, auto, "")
-            saved = _stored_request(user_store.get_user(user_id) or {})
+            def undo_request():
+                # A request that no admin has received must not wait in the row
+                # and approve itself: put back what was there before.
+                if waiting:
+                    user_store.set_request(user_id, waiting["pack"], waiting["at"], waiting["auto"],
+                                           str(row.get("req_msgs") or ""))
+                else:
+                    user_store.set_request(user_id, "", 0, False, "")
+
+            saved_row = user_store.get_user(user_id) or {}
+            saved = _stored_request(saved_row) if user_store.last_read_ok else None
             if not saved or (saved["pack"], saved["at"], saved["auto"]) != (pack_key, asked_at, auto):
                 logger.error("A request for more could not be saved.")
+                undo_request()
                 await context.bot.send_message(chat_id, t(update, "generic_error"))
                 return
             admin_text = (
@@ -3276,7 +3311,7 @@ async def on_support_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
                 except Exception as ex:
                     logger.warning(f"support admin notify failed ({aid}): {ex!r}")
             if not delivered:
-                user_store.set_request(user_id, "", 0, False, "")
+                undo_request()
                 logger.error("A request for more requests reached no admin.")
                 await context.bot.send_message(chat_id, t(update, "generic_error"))
                 return
@@ -3369,12 +3404,6 @@ async def on_support_admin_callback(update: Update, context: ContextTypes.DEFAUL
         # the bonus a second time.
         text = f"{verdict}: user {target_user_id}, pack {pack_key}."
         _remember_closed_request(key, text)
-        if waiting["auto"] or verdict == "Rejected":
-            # This period's automatic pack is given by hand, or refused: the
-            # next request waits for an admin. Written before the request is
-            # cleared, so a clear that fails cannot let the timer give a pack
-            # on top of this answer.
-            user_store.set_auto_approved(target_user_id, _now_ts())
         user_store.set_request(target_user_id, "", 0, False, "")    # answered: the person may ask again
         try:
             await query.edit_message_text(text)
@@ -3391,13 +3420,31 @@ async def on_support_admin_callback(update: Update, context: ContextTypes.DEFAUL
         # after; when the bonus is not there, the request stays open with its
         # buttons and the admin is told to tap again.
         had = _stored_bonus(target_user_id)
+        if not user_store.last_read_ok:
+            await context.bot.send_message(update.effective_chat.id,
+                                           "The storage did not answer. Tap again in a minute.")
+            return
         snap = _grant_bonus_credits(target_user_id, bonus=pack["bonus"], days=pack["days"])
-        if _stored_bonus(target_user_id) < had + pack["bonus"]:
+        got = _stored_bonus(target_user_id)
+        if not user_store.last_read_ok:
+            # Unknown, and a second tap could give the bonus twice: say so.
+            logger.error("An approved bonus could not be checked; the request stays open.")
+            await context.bot.send_message(
+                update.effective_chat.id,
+                "The storage did not answer the check: the bonus may already be saved. "
+                "Ask the person to send /limits before you tap Approve again.")
+            return
+        if got < had + pack["bonus"]:
             logger.error("An approved bonus was not saved; the request stays open.")
             await context.bot.send_message(
                 update.effective_chat.id,
                 "Not saved: the storage did not take the bonus. Tap Approve again in a minute.")
             return
+        if waiting["auto"]:
+            # This period's automatic pack, given by hand: the next request
+            # waits for an admin. Written before the request is cleared, so a
+            # clear that fails cannot let the timer give a pack on top.
+            user_store.set_auto_approved(target_user_id, _now_ts())
         log_growth_event(target_user_id, event_type="support_bonus_granted", source=f"admin:{pack_key}")
         await close_request("Approved")
         try:
@@ -3424,6 +3471,18 @@ async def on_support_admin_callback(update: Update, context: ContextTypes.DEFAUL
         return
 
     if action == "reject":
+        # A rejection holds: for thirty days no request of this person, for
+        # any pack, approves itself. Read back, because a rejection that was
+        # not saved would be undone by the person's next tap.
+        now = _now_ts()
+        user_store.set_auto_approved(target_user_id, now)
+        marked = user_store.get_user(target_user_id) or {}
+        if not user_store.last_read_ok or _to_int(marked.get("auto_at"), 0) != now:
+            logger.error("A rejection was not saved; the request stays open.")
+            await context.bot.send_message(
+                update.effective_chat.id,
+                "Not saved: the storage did not take the rejection. Tap Reject again in a minute.")
+            return
         log_growth_event(target_user_id, event_type="support_request_rejected", source=f"admin:{pack_key}")
         await close_request("Rejected")
         try:

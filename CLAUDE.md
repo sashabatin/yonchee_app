@@ -139,8 +139,13 @@ The tests are offline: they import `app.py` and replace every outside call.
   back (a refused page, `/limits`, one more tap). An admin's Approve gives the bonus
   only while that stored request waits. A rejection, and an Approve by hand of a request
   that would have approved itself, both count as that person's automatic pack for the
-  30 days. The store logs a failed write and goes on, so every step that gives
-  something reads back what it wrote.
+  30 days.
+- **The store never raises.** `_TableStore` logs a failed write and goes on, and a
+  failed read comes back as an empty row. An empty row used to be taken for "a new
+  day" and written back, which wiped the person's bonus. Now `user_store.last_read_ok`
+  says whether the last read was answered: after a failed read nothing is written,
+  and every step that gives or refuses something reads back what it wrote and treats
+  "no answer" as unknown, never as "not there".
 - **Some settings are set by hand on the Container Apps and are not in the workflow:**
   `ADMIN_USER_IDS`, `OCR_FALLBACK`, `FREE_DAILY_LIMIT` (dev). A deploy keeps them. A
   variable that exists only on dev does not exist on prod.

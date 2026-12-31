@@ -170,6 +170,32 @@ class _ForgetfulStore(app._MemoryStore):
             super().set_quota_state(*args)
 
 
+class _Flaky(app._MemoryStore):
+    """The table store on a bad day. `fail_read` names one read, counted from
+    `reads`, that comes back empty and marked as failed; `drop` names writes
+    that are lost without an error, the way _TableStore loses them."""
+
+    def __init__(self):
+        super().__init__()
+        self.reads, self.fail_read, self.drop = 0, None, set()
+
+    def fail_the_read_number(self, n):
+        self.fail_read = None if n is None else self.reads + n
+
+    def get_user(self, user_id):
+        self.reads += 1
+        self.last_read_ok = self.reads != self.fail_read
+        return super().get_user(user_id) if self.last_read_ok else {}
+
+    def set_auto_approved(self, *args):
+        if "mark" not in self.drop:
+            super().set_auto_approved(*args)
+
+    def set_request(self, *args):
+        if "request" not in self.drop:
+            super().set_request(*args)
+
+
 class _World:
     """app.py with an empty store, one admin and a daily limit of 2. Nothing
     leaves the process: the store is in memory, the telemetry is a list, and a
@@ -767,6 +793,126 @@ def test_the_table_store_keeps_the_request_between_containers():
 
     table.get_entity = no_answer
     assert second.get_user(PERSON) == {} and second.last_read_ok is False
+
+
+# --- one call to the store fails in the middle ----------------------------------
+
+def test_one_failed_read_during_an_automatic_approval_never_gives_two_packs_or_none():
+    # Every read the approval makes, failed in turn. Whatever happens on that
+    # attempt, healthy attempts after it must leave the person with one pack.
+    for n in range(1, 8):
+        with _World() as w:
+            store = app.user_store = _Flaky()
+            w.use_up_the_day()
+            w.ask()
+            w.wait(11)
+            store.fail_the_read_number(n)
+            w.settle()
+            store.fail_the_read_number(None)
+            w.settle()
+            w.settle()
+            assert app._stored_bonus(PERSON) == 50, (n, app._stored_bonus(PERSON))
+            assert app._stored_request(store.get_user(PERSON)) is None, n
+
+
+def test_no_pack_is_given_while_its_mark_cannot_be_written():
+    with _World() as w:
+        store = app.user_store = _Flaky()
+        w.use_up_the_day()
+        w.ask()
+        w.wait(11)
+        store.drop = {"mark"}
+        assert w.settle() is False and app._stored_bonus(PERSON) == 0
+        assert len(w.bot.to(PERSON)) == 1 and w.bot.edits == []
+        store.drop = set()
+        assert w.settle() is True and app._stored_bonus(PERSON) == 50
+
+
+def test_a_request_whose_turn_is_gone_stays_for_the_admin():
+    # The mark of this period is there (an earlier attempt wrote it and then
+    # failed, or the turn was used meanwhile): the request must not approve
+    # itself, and must not vanish either.
+    with _World() as w:
+        w.use_up_the_day()
+        request = w.ask()
+        app.user_store.set_auto_approved(PERSON, w.now)
+        w.wait(11)
+        assert w.settle() is False and app._stored_bonus(PERSON) == 0
+        waiting = app._stored_request(app.user_store.get_user(PERSON))
+        assert waiting and waiting["auto"] is False, waiting
+        query = w.answer("approve", request)
+        assert query.edited == [f"Approved: user {PERSON}, pack coffee1."], query.edited
+        assert app._stored_bonus(PERSON) == 50
+
+
+def test_a_request_that_the_bot_could_not_read_back_does_not_wait_and_approve_itself():
+    with _World() as w:
+        store = app.user_store = _Flaky()
+        w.use_up_the_day()
+        store.fail_the_read_number(4)              # the read-back of the request just written
+        assert w.ask() is None, "a request went to the admin though the bot told the person 'error'"
+        assert w.bot.to(PERSON)[-1] == (app.MESSAGES["en"]["generic_error"], None)
+        assert app._stored_request(store.get_user(PERSON)) is None, "it waits, and nobody has seen it"
+        w.wait(11)
+        assert w.settle() is False and app._stored_bonus(PERSON) == 0
+
+
+def test_a_store_that_does_not_answer_gets_no_request_and_wipes_no_bonus():
+    class _Deaf(app._MemoryStore):
+        deaf = False
+
+        def get_user(self, user_id):
+            self.last_read_ok = not self.deaf
+            return {} if self.deaf else super().get_user(user_id)
+
+    with _World() as w:
+        store = app.user_store = _Deaf()
+        w.use_up_the_day()
+        w.answer("approve", w.ask())
+        assert app._stored_bonus(PERSON) == 50
+        store.deaf = True
+        assert w.ask() is None
+        assert w.bot.to(PERSON)[-1] == (app.MESSAGES["en"]["generic_error"], None)
+        w.send()                                   # read, as before; but nothing is written
+        assert len(w.read) == 1
+        store.deaf = False
+        snap = app._load_quota(PERSON)
+        assert snap["bonus_credits"] == 50 and snap["daily_used"] == 2, ("the empty answer was written back", snap)
+
+
+def test_the_admin_is_told_when_an_answer_could_not_be_saved_or_checked():
+    with _World() as w:
+        store = app.user_store = _Flaky()
+        w.use_up_the_day()
+        request = w.ask()
+        # Reject, and the store loses the mark: the rejection would not hold.
+        store.drop = {"mark"}
+        query = w.answer("reject", request)
+        assert query.edited == [] and "Not saved" in w.bot.to(ADMIN)[-1][0], w.bot.to(ADMIN)[-1]
+        assert app.MESSAGES["en"]["support_request_rejected"] not in [text for text, _ in w.bot.to(PERSON)]
+        store.drop = set()
+        # Approve, and the check after the write gets no answer: a second tap could give twice.
+        store.fail_the_read_number(6)
+        query = w.answer("approve", request)
+        assert query.edited == [] and "may already be saved" in w.bot.to(ADMIN)[-1][0], w.bot.to(ADMIN)[-1]
+        assert app._stored_bonus(PERSON) == 50
+
+
+def test_the_timer_runs_even_when_the_person_cannot_be_told():
+    with _World() as w:
+        started = []
+        saved = app._start_auto_approval
+        app._start_auto_approval = lambda bot, uid, lang: started.append(uid)
+        try:
+            w.use_up_the_day()
+            w.bot.unreachable.add(PERSON)
+            try:
+                w.ask()
+            except RuntimeError:
+                pass                               # the message to the person; the error handler's job
+        finally:
+            app._start_auto_approval = saved
+        assert started == [PERSON], "the request was saved and sent, but nothing will approve it"
 
 
 # --- a button pressed while the bot sleeps -------------------------------------
