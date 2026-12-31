@@ -48,15 +48,6 @@ ADMIN = 900
 PERSON = 7
 LANGS = ("en", "ru", "uk", "es", "de", "fr", "pl", "pt")
 
-# Texts of the first screen that six languages still take from English. Listed
-# here so that the gap is written down: a new missing key fails the test, and so
-# does a key from this list once it is translated (then delete it here).
-FIRST_SCREEN_GAPS = {
-    "mission_intro", "mission_short_audio", "mission_audio_error",
-    "onboarding_start_button", "onboarding_listen_button", "onboarding_started",
-}
-
-
 class _Bot:
     username = "qa_bot"
 
@@ -64,7 +55,9 @@ class _Bot:
         self.sent = []       # (chat_id, text, reply_markup), in order
         self.ids = []        # (chat_id, message_id) of the same messages
         self.edits = []      # (chat_id, message_id, text): messages the bot rewrote later
-        self.menus = []      # (commands, scope)
+        self.menus = []      # (command names, scope)
+        self.menu_calls = []  # (commands, scope, language_code) of the same calls
+        self.deleted = []    # scopes whose menu was deleted
         self.unreachable = set()   # chats that blocked the bot or never opened it
 
     async def send_message(self, chat_id, text, reply_markup=None, **_):
@@ -82,8 +75,12 @@ class _Bot:
     def last_id(self, chat_id):
         return [mid for cid, mid in self.ids if cid == chat_id][-1]
 
-    async def set_my_commands(self, commands, scope=None):
+    async def set_my_commands(self, commands, scope=None, language_code=None):
         self.menus.append(([c.command for c in commands], scope))
+        self.menu_calls.append((list(commands), scope, language_code))
+
+    async def delete_my_commands(self, scope=None, language_code=None):
+        self.deleted.append(scope)
 
     async def set_my_description(self, *_, **__):
         pass
@@ -228,6 +225,8 @@ class _World:
         for name, value in self.new.items():
             setattr(app, name, value)
         app._closed_requests.clear()
+        app._ui_langs.clear()
+        app._menu_tasks.clear()
         return self
 
     def __exit__(self, *exc):
@@ -243,6 +242,8 @@ class _World:
     def restart(self):
         """What the bot forgets when its container is replaced."""
         app._closed_requests.clear()
+        app._ui_langs.clear()
+        app._menu_tasks.clear()
 
     def ask(self, uid=PERSON, lang="en", pack="coffee1", too_old=False):
         """The person taps "ask for more". Returns the id of the message that
@@ -291,14 +292,11 @@ def _fields(text):
 
 # --- the texts ---------------------------------------------------------------
 
-def test_every_language_has_every_text_except_the_listed_first_screen_gaps():
+def test_every_language_has_exactly_the_english_texts():
     english = set(app.MESSAGES["en"])
     assert set(app.MESSAGES) == set(LANGS), sorted(app.MESSAGES)
     for lang in LANGS:
-        missing = english - set(app.MESSAGES[lang])
-        expected = set() if lang in ("en", "ru") else FIRST_SCREEN_GAPS
-        assert missing == expected, (lang, sorted(missing ^ expected))
-        assert not set(app.MESSAGES[lang]) - english, (lang, "a key English does not have")
+        assert set(app.MESSAGES[lang]) == english, (lang, sorted(set(app.MESSAGES[lang]) ^ english))
 
 
 def test_a_translation_takes_the_same_values_as_the_english_text():
@@ -1097,10 +1095,13 @@ def test_the_first_screen_and_the_command_menu_do_not_offer_a_donation():
             await asyncio.sleep(0)      # lets the background description task finish
 
         asyncio.run(start_up())
-        (public, scope), (admin, admin_scope) = w.bot.menus
-        assert scope is None and admin_scope is not None
-        assert "donate" not in public and "donate" not in admin, (public, admin)
-        assert {"start", "help", "limits", "language", "feedback"} <= set(public), public
+        # The default menu and one per language. The admin's chat has none of
+        # its own: the menu is the same for everybody (qa/test_ui_lang.py).
+        assert len(w.bot.menus) == 1 + len(LANGS), w.bot.menus
+        for names, scope in w.bot.menus:
+            assert scope is None, scope
+            assert "donate" not in names, names
+            assert names == list(app.MENU_COMMANDS), names
 
 
 if __name__ == "__main__":

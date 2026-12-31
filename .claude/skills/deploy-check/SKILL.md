@@ -36,7 +36,9 @@ is healthy, takes the traffic and has logged its start line.
 5. A real request: the skill `telegram-e2e` (short set on dev; two pages on prod).
 6. Numbers: `python tools/prod_stats.py errors --env <env> --days 1`,
    `engine --env <env> --days 1`, and `starts --env <env> --days 1` for the image size
-   and the pull time of the new image.
+   and the pull time of the new image. `errors` shows only errors (severity 3 and up);
+   a failed or slow call to the store is a warning:
+   `python tools/prod_stats.py logs --env <env> --grep "read ahead|get_user failed|upsert failed"`.
 
 Report what was checked and what was not. If the run is green but the revision is not
 healthy, say so first: the previous revision is still the one answering.
@@ -51,3 +53,13 @@ same tag from `prod-101` on, so going back to it means a new revision from that 
 (a change to prod: the owner agrees to the exact command first).
 Revisions from before 2026-12-30 point at the moving tags `:dev` and `:prod`, which are
 no longer pushed.
+
+Going back past the release that brought `/interface` leaves its menus behind: they live
+at Telegram, and older code overwrites only the default menu and the admins' chats. People
+would still see `/interface`, and an unknown command gets silence. The step is
+`delete_my_commands` for each of the 8 language codes (`en ru uk es de fr pl pt`); it
+changes the prod bot, so the owner agrees first. Chats of people who chose a language keep
+their own menu until it is deleted for that chat.
+A chat menu deleted by hand leaves `menu_sig` in the person's row saying that it is
+there, and after going forward again it is never restored: clear `menu_sig` in those rows
+(the same field tells which chats have a menu of their own).
