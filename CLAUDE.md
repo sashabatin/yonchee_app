@@ -103,6 +103,17 @@ The tests are offline: they import `app.py` and replace every outside call.
   one tested place, `tools/redact.py` (`qa/test_redact.py`); a new kind of secret goes
   there with a test, not into a one-off command.
 
+- **A button pressed while the container slept did nothing.** Every button handler
+  began with `await query.answer()`. Telegram refuses that answer when the tap is some
+  seconds old ("Query is too old"), and a tap that wakes the container up always is.
+  The exception ended the handler in its first line: on 2026-12-31 the owner pressed
+  Approve on dev and got neither the bonus nor a word; prod lost two taps the same way
+  on 2026-12-23. `prod_stats errors` showed nothing, because the library's line about
+  an uncaught exception never left the container log. Now a tap is answered through
+  `_answer_callback`, which cannot raise, and `_on_error` writes any uncaught exception
+  where the report looks and tells the person. A button that shows nothing for half a
+  minute gets tapped again, so what a tap does must be safe to repeat.
+
 - **A check that looked at pixels sent good pages to the second reader for six months.**
   Any change to `_rescue_reason`, `_page_text_cells` or `_llm_text_accepted` must be run on
   real photos (`qa/ink_bench.py`), not only on clean scans.

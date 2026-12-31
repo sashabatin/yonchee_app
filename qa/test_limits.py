@@ -9,7 +9,14 @@ stays; what a refused person hears has to be true and has to lead somewhere.
 
 The whole path is driven here with Telegram, the store and the telemetry
 replaced: refusal -> button -> request in the admin's chat -> approval -> the
-next page is read. Run:  python qa/test_limits.py
+next page is read.
+
+Buttons are the other half of it. A tap that has to wake the container up is
+answered half a minute later, and Telegram then refuses the bot's answer to the
+tap ("Query is too old"). That refusal used to end the handler in its first
+line: the owner pressed Approve on dev on 2026-12-31 and nothing happened, with
+no word about it. And a button that shows nothing for half a minute gets tapped
+again, so every tap must be safe to repeat. Run:  python qa/test_limits.py
 """
 import asyncio
 import os
@@ -28,6 +35,7 @@ os.environ["APPINSIGHTS_INSTRUMENTATIONKEY"] = ""
 sys.path.insert(0, str(REPO_ROOT))
 
 import app  # noqa: E402
+from telegram.error import BadRequest  # noqa: E402
 
 ADMIN = 900
 PERSON = 7
@@ -101,23 +109,28 @@ class _Message:
 
 
 class _Query:
-    def __init__(self, data):
+    def __init__(self, data, chat_id, message_id, too_old):
         self.data = data
         self.edited = []
+        self.too_old = too_old      # the tap woke the container up
+        self.message = _Who(message_id)
+        self.message.message_id = message_id
+        self.message.chat = _Who(chat_id)
 
-    async def answer(self):
-        pass
+    async def answer(self, *_, **__):
+        if self.too_old:
+            raise BadRequest("Query is too old and response timeout expired or query id is invalid")
 
     async def edit_message_text(self, text, **_):
         self.edited.append(text)
 
 
 class _Update:
-    def __init__(self, bot, uid, lang="en", file=None, data=None):
+    def __init__(self, bot, uid, lang="en", file=None, data=None, message_id=1, too_old=False):
         self.effective_user = _Who(uid, lang)
         self.effective_chat = _Who(uid, lang)
         self.message = _Message(bot, uid, file) if file else None
-        self.callback_query = _Query(data) if data is not None else None
+        self.callback_query = _Query(data, uid, message_id, too_old) if data is not None else None
 
 
 class _Context:
@@ -145,6 +158,7 @@ class _World:
         }
         self.bot = _Bot()
         self.usage, self.growth, self.read = [], [], []
+        self.taps = 0
 
     async def _read(self, update, context, **fields):
         self.read.append(fields)
@@ -153,6 +167,8 @@ class _World:
         self.saved = {name: getattr(app, name) for name in self.new}
         for name, value in self.new.items():
             setattr(app, name, value)
+        app._closed_requests.clear()
+        app._waiting_requests.clear()
         return self
 
     def __exit__(self, *exc):
@@ -167,8 +183,13 @@ class _World:
         asyncio.run(app.handle_file(_Update(self.bot, uid, lang, file=file or _Photo()), context))
         return context
 
-    def press(self, handler, data, uid=PERSON, lang="en", context=None):
-        update = _Update(self.bot, uid, lang, data=data)
+    def press(self, handler, data, uid=PERSON, lang="en", context=None, message_id=None, too_old=False):
+        """A tap on a button. Each tap is on a message of its own unless
+        message_id says that it is the same message again."""
+        if message_id is None:
+            self.taps += 1
+            message_id = 1000 + self.taps
+        update = _Update(self.bot, uid, lang, data=data, message_id=message_id, too_old=too_old)
         asyncio.run(handler(update, context or _Context(self.bot)))
         return update.callback_query
 
@@ -343,6 +364,91 @@ def test_only_the_admin_can_approve():
         w.use_up_the_day()
         w.press(app.on_support_admin_callback, f"supadm:approve:{PERSON}:coffee1:en", uid=PERSON)
         assert app._load_quota(PERSON)["bonus_credits"] == 0, "a person approved their own request"
+
+
+# --- a button pressed while the bot sleeps -------------------------------------
+
+def test_a_tap_that_woke_the_bot_up_is_handled_though_telegram_refuses_the_answer():
+    with _World() as w:
+        w.use_up_the_day()
+        w.press(app.on_support_callback, "sup:pack:coffee1", too_old=True)
+        assert w.bot.to(PERSON) == [(app.MESSAGES["en"]["support_payment_pending"], None)], w.bot.sent
+        assert len(w.bot.to(ADMIN)) == 1
+        query = w.press(app.on_support_admin_callback, f"supadm:approve:{PERSON}:coffee1:en",
+                        uid=ADMIN, too_old=True)
+        assert app._load_quota(PERSON)["bonus_credits"] == 50, "the tap on Approve was lost"
+        assert query.edited == [f"Approved: user {PERSON}, pack coffee1."], query.edited
+        assert app.MESSAGES["en"]["support_bonus_activated"].split(":")[0] in w.bot.to(PERSON)[1][0]
+
+
+def test_every_button_handler_survives_a_refused_answer():
+    # The same first line stood in all of them.
+    taps = [
+        (app.on_onboarding_callback, "onb:start", PERSON),
+        (app.on_precost_callback, "pre:cancel", PERSON),
+        (app.on_support_callback, "sup:custom", PERSON),
+        (app.on_support_admin_callback, f"supadm:reject:{PERSON}:coffee1:en", ADMIN),
+        (app.on_unlimited_admin_callback, f"unlim:grant:{PERSON}", ADMIN),
+        (app.on_setlang_callback, "setlang:auto", PERSON),
+        (app.on_language_callback, "lang:en", PERSON),
+    ]
+    for handler, data, uid in taps:
+        with _World() as w:
+            query = w.press(handler, data, uid=uid, too_old=True)      # must not raise
+            # Each of them goes on to do its work: a message, or its own message edited.
+            assert w.bot.sent or query.edited, (handler.__name__, "the tap did nothing")
+
+
+def test_taps_repeated_while_the_bot_wakes_up_give_the_bonus_once():
+    with _World() as w:
+        w.use_up_the_day()
+        for _ in range(3):
+            w.press(app.on_support_admin_callback, f"supadm:approve:{PERSON}:coffee1:en",
+                    uid=ADMIN, message_id=77, too_old=True)
+        assert app._load_quota(PERSON)["bonus_credits"] == 50, app._load_quota(PERSON)
+        assert len(w.bot.to(PERSON)) == 2, "the person was told about the bonus more than once"
+
+
+def test_taps_repeated_on_ask_for_more_put_one_request_into_the_admins_chat():
+    with _World() as w:
+        w.use_up_the_day()
+        for _ in range(3):
+            w.press(app.on_support_callback, "sup:pack:coffee1", too_old=True)
+        assert len(w.bot.to(ADMIN)) == 1, w.bot.to(ADMIN)
+        pending = app.MESSAGES["en"]["support_payment_pending"]
+        assert [text for text, _ in w.bot.to(PERSON)] == [pending] * 3, "a tap got no answer"
+        # Once the admin has answered, the person can ask again the same day.
+        w.press(app.on_support_admin_callback, f"supadm:reject:{PERSON}:coffee1:en", uid=ADMIN)
+        w.press(app.on_support_callback, "sup:pack:coffee1")
+        assert len(w.bot.to(ADMIN)) == 2, w.bot.to(ADMIN)
+
+
+def test_an_exception_nobody_caught_is_told_to_the_person_and_written_down():
+    with _World() as w:
+        seen = []
+
+        class _Log:
+            def error(self, message):
+                seen.append(message)
+
+            def warning(self, message):
+                seen.append(message)
+
+        context = _Context(w.bot)
+        context.error = RuntimeError("boom")
+        saved, app.logger = app.logger, _Log()
+        try:
+            asyncio.run(app._on_error(_Update(w.bot, PERSON, "uk", data="x"), context))
+            assert w.bot.to(PERSON) == [(app.MESSAGES["uk"]["generic_error"], None)], w.bot.sent
+            assert seen and "RuntimeError" in seen[0] and "boom" in seen[0], seen
+            # No chat to answer in (an error outside an update), or the person
+            # cannot be written to: nothing is raised from the last net itself.
+            asyncio.run(app._on_error(None, context))
+            w.bot.unreachable.add(PERSON)
+            asyncio.run(app._on_error(_Update(w.bot, PERSON, data="x"), context))
+        finally:
+            app.logger = saved
+        assert len(w.bot.to(PERSON)) == 1
 
 
 # --- what is not advertised while there is no way to pay -----------------------

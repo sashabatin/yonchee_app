@@ -647,6 +647,66 @@ async def _dedupe_update(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     _seen_update_set.add(upd_id)
 
 
+async def _answer_callback(query, *args, **kwargs) -> None:
+    """Take the loading mark off a pressed button. Never raises.
+
+    Telegram refuses this answer once the tap is some seconds old ("Query is
+    too old"), and a tap that had to wake the container up is always that old.
+    The refusal used to be raised in the first line of every button handler, so
+    such a tap did nothing at all: the owner pressed Approve on dev on
+    2026-12-31 and got neither the bonus nor a word. The answer is a courtesy
+    to the Telegram client; the work of the handler does not depend on it."""
+    try:
+        await query.answer(*args, **kwargs)
+    except Exception as ex:
+        logger.info(f"The answer to a button tap was not accepted, the tap is handled anyway: {ex!r}")
+
+
+# Requests for more that an admin has already answered, by (chat, message) of
+# the admin's message, and who has a request waiting (user id -> UTC day).
+# While the container wakes up a button shows nothing for half a minute, so
+# people tap it again; every tap arrives as its own update. Without these two,
+# three taps on Approve gave the bonus three times, and three taps on "ask for
+# more" put three requests into the admin's chat. Kept in memory: after a
+# restart the first tap has already taken the buttons off the admin's message.
+_closed_requests = deque(maxlen=512)
+_waiting_requests = {}
+
+
+def _close_request_once(query) -> bool:
+    """True the first time the admin's message is answered, False for a repeat."""
+    message = getattr(query, "message", None)
+    key = (getattr(getattr(message, "chat", None), "id", None), getattr(message, "message_id", None))
+    if key[1] is None:
+        return True
+    if key in _closed_requests:
+        return False
+    _closed_requests.append(key)
+    return True
+
+
+async def _on_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """The last net: an exception that no handler caught.
+
+    Without it the library only writes the exception to the log and the person
+    gets silence, which a blind listener cannot tell from a bot that is still
+    working. They are told that something went wrong."""
+    # As text, like the other error lines: the telemetry keeps a text line among
+    # the traces, where `prod_stats errors` looks. The library's own line about
+    # such an exception never left the container log, so the report said "no
+    # errors" on the day two taps were lost on prod (2026-12-23).
+    error = getattr(context, "error", None)
+    trace = "".join(traceback.format_exception(type(error), error, error.__traceback__)) if error else ""
+    logger.error(f"A handler failed with an exception nobody caught: {error!r}\n{trace}".rstrip())
+    chat = getattr(update, "effective_chat", None)
+    if chat is None or getattr(update, "effective_user", None) is None:
+        return
+    try:
+        await context.bot.send_message(chat.id, t(update, "generic_error"))
+    except Exception as ex:
+        logger.warning(f"The person could not be told about the error: {ex!r}")
+
+
 def log_usage(user_id: int, status: str, reason: str = None, language: str = None,
               ocr_pages: int = None, tts_chars: int = None, file_type: str = None,
               file_size_kb: int = None, duration_ms: int = None,
@@ -2548,7 +2608,7 @@ async def handle_file(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
 async def on_precost_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
-    await query.answer()
+    await _answer_callback(query)
     action = (query.data or "").split(":", 1)[-1]
     pending = context.user_data.get("pending_precost")
     if not pending:
@@ -2847,7 +2907,7 @@ async def synthesize_and_send(update: Update, context: ContextTypes.DEFAULT_TYPE
 
 async def on_language_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
-    await query.answer()
+    await _answer_callback(query)
     data = query.data or ""
     if not data.startswith("lang:"):
         return
@@ -2883,7 +2943,7 @@ async def language_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 
 async def on_setlang_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
-    await query.answer()
+    await _answer_callback(query)
     data = query.data or ""
     if not data.startswith("setlang:"):
         return
@@ -2908,7 +2968,7 @@ async def on_setlang_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
 
 async def on_onboarding_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
-    await query.answer()
+    await _answer_callback(query)
     action = (query.data or "").split(":", 1)[-1]
 
     if action == "start":
@@ -2946,7 +3006,7 @@ async def on_onboarding_callback(update: Update, context: ContextTypes.DEFAULT_T
 
 async def on_support_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
-    await query.answer()
+    await _answer_callback(query)
     data = query.data or ""
     parts = data.split(":")
     if len(parts) < 2 or parts[0] != "sup":
@@ -2972,6 +3032,11 @@ async def on_support_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
                 f"Pack: {pack_key}\n"
                 f"Bonus: +{pack['bonus']} / {pack['days']} days"
             )
+            if _waiting_requests.get(user_id) == _utc_today():
+                # The request is already in the admin's chat: say so again and
+                # do not send a second one.
+                await context.bot.send_message(update.effective_chat.id, t(update, "support_payment_pending"))
+                return
             # The admins first: the person is told "sent to the author" only
             # when the request has in fact reached somebody.
             delivered = 0
@@ -2989,6 +3054,9 @@ async def on_support_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
                 logger.error("A request for more requests reached no admin.")
                 await context.bot.send_message(update.effective_chat.id, t(update, "generic_error"))
                 return
+            if len(_waiting_requests) >= 2048:
+                _waiting_requests.clear()
+            _waiting_requests[user_id] = _utc_today()
             log_growth_event(user_id, event_type="support_request_created", source=pack_key)
             await context.bot.send_message(update.effective_chat.id, t(update, "support_payment_pending"))
             return
@@ -3017,7 +3085,7 @@ async def on_support_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
 
 async def on_support_admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
-    await query.answer()
+    await _answer_callback(query)
     if not _is_admin(update):
         await context.bot.send_message(update.effective_chat.id, t(update, "help"))
         return
@@ -3032,6 +3100,12 @@ async def on_support_admin_callback(update: Update, context: ContextTypes.DEFAUL
         target_user_id = int(user_id_str)
     except ValueError:
         return
+
+    if action in ("approve", "reject") and not _close_request_once(query):
+        logger.info("A repeated tap on an answered request is ignored.")
+        return
+    # Answered: the person may ask again today.
+    _waiting_requests.pop(target_user_id, None)
 
     async def close_request(verdict: str) -> None:
         # The admin's message loses its buttons before anything is sent to the
@@ -3132,7 +3206,7 @@ async def unlimited_command(update: Update, context: ContextTypes.DEFAULT_TYPE) 
 
 async def on_unlimited_admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
-    await query.answer()
+    await _answer_callback(query)
     if not _is_admin(update):
         await context.bot.send_message(update.effective_chat.id, t(update, "help"))
         return
@@ -3145,7 +3219,7 @@ async def on_unlimited_admin_callback(update: Update, context: ContextTypes.DEFA
         user_store.set_unlimited(int(uid), on)
     except Exception as ex:
         logger.warning(f"set_unlimited toggle failed: {ex!r}")
-        await query.answer("Failed, try again.", show_alert=True)
+        await _answer_callback(query, "Failed, try again.", show_alert=True)
         return
     log_growth_event(int(uid), event_type=("unlimited_granted" if on else "unlimited_revoked"),
                      source="admin")
@@ -3341,6 +3415,7 @@ def main() -> None:
     )
     # Runs before everything (group=-1): drop duplicate webhook re-deliveries.
     app.add_handler(TypeHandler(Update, _dedupe_update), group=-1)
+    app.add_error_handler(_on_error)
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("help", help_command))
     app.add_handler(CommandHandler("limits", limits_command))
