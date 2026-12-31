@@ -200,6 +200,7 @@ MESSAGES = {
         "lang_name": "English",
         "interface_menu": "🌐 Choose the language of my messages and buttons. The language I read documents in is set separately: /language.",
         "interface_hint": "🌐 The language of my messages and buttons: /interface.",
+        "limits_hint": "🆓 How many requests you have left today: /limits.",
         "interface_auto_button": "Automatic, as in Telegram",
         "interface_current": "{lang} — current",
         "interface_set": "✅ Interface language: {lang}.",
@@ -268,6 +269,7 @@ MESSAGES = {
         "lang_name": "Русский",
         "interface_menu": "🌐 Выберите язык моих сообщений и кнопок. Язык, на котором я читаю документы, задаётся отдельно: /language.",
         "interface_hint": "🌐 Язык моих сообщений и кнопок: /interface.",
+        "limits_hint": "🆓 Сколько запросов осталось на сегодня: /limits.",
         "interface_auto_button": "Автоматически, как в Telegram",
         "interface_current": "{lang} — сейчас",
         "interface_set": "✅ Язык интерфейса: {lang}.",
@@ -336,6 +338,7 @@ MESSAGES = {
         "lang_name": "Українська",
         "interface_menu": "🌐 Оберіть мову моїх повідомлень і кнопок. Мова, якою я читаю документи, задається окремо: /language.",
         "interface_hint": "🌐 Мова моїх повідомлень і кнопок: /interface.",
+        "limits_hint": "🆓 Скільки запитів залишилося на сьогодні: /limits.",
         "interface_auto_button": "Автоматично, як у Telegram",
         "interface_current": "{lang} — зараз",
         "interface_set": "✅ Мова інтерфейсу: {lang}.",
@@ -403,6 +406,7 @@ MESSAGES = {
         "lang_name": "Español",
         "interface_menu": "🌐 Elige el idioma de mis mensajes y botones. El idioma en el que leo los documentos se elige aparte: /language.",
         "interface_hint": "🌐 El idioma de mis mensajes y botones: /interface.",
+        "limits_hint": "🆓 Cuántas solicitudes te quedan hoy: /limits.",
         "interface_auto_button": "Automático, como en Telegram",
         "interface_current": "{lang} — actual",
         "interface_set": "✅ Idioma de la interfaz: {lang}.",
@@ -470,6 +474,7 @@ MESSAGES = {
         "lang_name": "Deutsch",
         "interface_menu": "🌐 Wähle die Sprache meiner Nachrichten und Schaltflächen. Die Sprache, in der ich Dokumente vorlese, stellst du getrennt ein: /language.",
         "interface_hint": "🌐 Die Sprache meiner Nachrichten und Schaltflächen: /interface.",
+        "limits_hint": "🆓 Wie viele Anfragen du heute noch hast: /limits.",
         "interface_auto_button": "Automatisch, wie in Telegram",
         "interface_current": "{lang} — aktuell",
         "interface_set": "✅ Sprache der Oberfläche: {lang}.",
@@ -537,6 +542,7 @@ MESSAGES = {
         "lang_name": "Français",
         "interface_menu": "🌐 Choisis la langue de mes messages et de mes boutons. La langue dans laquelle je lis les documents se règle à part : /language.",
         "interface_hint": "🌐 La langue de mes messages et de mes boutons : /interface.",
+        "limits_hint": "🆓 Combien de requêtes il te reste aujourd'hui : /limits.",
         "interface_auto_button": "Automatique, comme dans Telegram",
         "interface_current": "{lang} — actuellement",
         "interface_set": "✅ Langue de l'interface : {lang}.",
@@ -604,6 +610,7 @@ MESSAGES = {
         "lang_name": "Polski",
         "interface_menu": "🌐 Wybierz język moich wiadomości i przycisków. Język, w którym czytam dokumenty, ustawia się osobno: /language.",
         "interface_hint": "🌐 Język moich wiadomości i przycisków: /interface.",
+        "limits_hint": "🆓 Ile zapytań zostało ci na dziś: /limits.",
         "interface_auto_button": "Automatycznie, jak w Telegramie",
         "interface_current": "{lang} — obecnie",
         "interface_set": "✅ Język interfejsu: {lang}.",
@@ -671,6 +678,7 @@ MESSAGES = {
         "lang_name": "Português",
         "interface_menu": "🌐 Escolha o idioma das minhas mensagens e botões. O idioma em que leio os documentos é definido à parte: /language.",
         "interface_hint": "🌐 O idioma das minhas mensagens e botões: /interface.",
+        "limits_hint": "🆓 Quantos pedidos você ainda tem hoje: /limits.",
         "interface_auto_button": "Automático, como no Telegram",
         "interface_current": "{lang} — atual",
         "interface_set": "✅ Idioma da interface: {lang}.",
@@ -2627,7 +2635,9 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     # from an older version (current UI uses inline buttons). No-op for new users.
     # The hint about /interface is here and in /start only: "help" also follows
     # every page, and it would be read aloud each time.
-    text = f"{t(update, 'help')}\n\n{t(update, 'interface_hint')}"
+    # /limits is not in the menu (MENU_COMMANDS) and the first screen is seen
+    # once: without the line here nobody who came back would find the command.
+    text = f"{t(update, 'help')}\n\n{t(update, 'limits_hint')}\n\n{t(update, 'interface_hint')}"
     if _is_admin(update):
         # The admin's commands are not in the menu (MENU_COMMANDS); this is
         # where an admin finds them. _is_admin is true in their own chat only.
@@ -4186,7 +4196,7 @@ async def _set_bot_descriptions(bot) -> None:
 
 async def _set_localized_menus(bot) -> None:
     """The default command menu of each interface language. A chat with a menu
-    of its own (a chosen language, an admin) is not affected by these."""
+    of its own (a chosen language) is not affected by these."""
     for lang in MESSAGES:
         try:
             await bot.set_my_commands(_public_commands(lang), language_code=lang)

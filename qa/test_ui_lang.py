@@ -309,26 +309,39 @@ def test_the_menu_fits_the_window_it_opens_in():
         assert left == {f"cmd_{n}" for n in app.MENU_COMMANDS}, (language, sorted(left))
 
 
+ADMIN_COMMANDS = ("unlimited", "feedback_recent", "feedback_stats", "feedback_digest")
+
+
 def test_what_left_the_menu_still_answers_and_is_named_somewhere():
     wired = inspect.getsource(app.main)
-    admins = ("unlimited", "feedback_recent", "feedback_stats", "feedback_digest")
+    admins = ADMIN_COMMANDS
     for name in ("start", "limits", "donate", *admins, *app.MENU_COMMANDS):
         assert f'CommandHandler("{name}",' in wired, name
-    for language in LANGS:
-        assert "/limits" in app.MESSAGES[language]["start_free_quota"], language
     for name in admins:
         assert f"/{name}" in app.ADMIN_HELP, name
+    # /limits: on the first screen, which is seen once, and in /help, which is
+    # in the menu. Not in the text that follows every page.
+    for language in LANGS:
+        for handler in (app.start, app.help_command):
+            with _World() as w:
+                update = _Update(w.bot, PERSON, language, file=_Photo())
+                asyncio.run(handler(update, _Context(w.bot)))
+                (text, _), = w.bot.to(PERSON)
+                assert "/limits" in text, (language, handler.__name__, text)
+        assert "/limits" not in app.MESSAGES[language]["help"], language
 
 
-def test_help_names_the_admins_commands_to_an_admin_only():
+def test_help_names_the_admins_commands_to_an_admin_in_their_own_chat_only():
     with _World() as w:
-        for uid, named in ((ADMIN, True), (PERSON, False)):
+        for uid, chat, named in ((ADMIN, "private", True), (PERSON, "private", False),
+                                 (ADMIN, "group", False), (ADMIN, "supergroup", False)):
             update = _Update(w.bot, uid, "uk", file=_Photo())
+            update.effective_chat.type = chat
             asyncio.run(app.help_command(update, _Context(w.bot)))
             text = w.bot.to(uid)[-1][0]
             assert text.startswith(app.MESSAGES["uk"]["help"]), text
-            assert ("/feedback_digest" in text) is named, (uid, text)
-            assert ("/unlimited" in text) is named, (uid, text)
+            for name in ADMIN_COMMANDS:
+                assert (f"/{name}" in text) is named, (uid, chat, name, text)
 
 
 def test_one_refused_menu_does_not_stop_the_others():
