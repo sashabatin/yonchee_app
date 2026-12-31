@@ -170,13 +170,14 @@ MESSAGES = {
         "support_custom": "💡 Custom amount flow is next. For now, use coffee cup packs.",
         "support_bonus_activated": "✅ Bonus activated: +{bonus} requests until {bonus_until}.",
         "support_payment_pending": "⏳ Your request has been sent to the bot's author. You will get a message here once it is approved.",
-        "support_request_rejected": "❌ Support request was not approved. You can try again later.",
+        "support_request_rejected": "❌ Your request for more was not approved. New free requests arrive at midnight UTC.",
         "precost_prompt": "⚠️ This file may consume about {cost} requests due to size/type. Continue?",
         "precost_continue_button": "✅ Continue",
         "precost_cancel_button": "✖️ Cancel",
         "precost_cancelled": "Canceled. File processing was not started.",
         "limits_status": "📊 Limits\n\nFree today: {free_left}/{free_total}\nBonus credits: {bonus_left}\nBonus valid until: {bonus_until}",
         "limit_reached": "⚠️ Today's free requests are used up (daily limit: {free_total}). New ones arrive at midnight UTC.",
+        "limit_not_enough": "⚠️ This file needs {cost} requests, and you have {left} left for today. A photo of one page takes one request.",
         "limit_more_hint": "Need more today? Tap the button below. The request goes to the bot's author; there is nothing to pay.",
         "limit_more_button": "➕ Ask for more requests",
         "mission_intro": "☕ Funding accessibility\n\nYonchee was created to help people who find reading difficult. The name is connected to Ivan (Yonchee), whose eyesight worsened significantly in his youth, and that became the starting point for this product idea.",
@@ -223,13 +224,14 @@ MESSAGES = {
         "support_custom": "💡 Поток «своя сумма» будет следующим шагом. Пока используйте пакеты «чашка кофе».",
         "support_bonus_activated": "✅ Бонус активирован: +{bonus} запросов до {bonus_until}.",
         "support_payment_pending": "⏳ Запрос отправлен автору бота. Когда он его одобрит, вы получите сообщение здесь.",
-        "support_request_rejected": "❌ Запрос поддержки не был одобрен. Попробуйте позже.",
+        "support_request_rejected": "❌ Просьба о дополнительных запросах не одобрена. Новые бесплатные запросы появятся в полночь по UTC.",
         "precost_prompt": "⚠️ Из-за размера/типа этот файл может списать около {cost} запросов. Продолжить?",
         "precost_continue_button": "✅ Продолжить",
         "precost_cancel_button": "✖️ Отмена",
         "precost_cancelled": "Отменено. Обработка файла не запускалась.",
         "limits_status": "📊 Лимиты\n\nБесплатно сегодня: {free_left}/{free_total}\nБонусные запросы: {bonus_left}\nБонус действует до: {bonus_until}",
         "limit_reached": "⚠️ Бесплатные запросы на сегодня закончились (лимит: {free_total} в день). Новые появятся в полночь по UTC.",
+        "limit_not_enough": "⚠️ Этому файлу нужно запросов: {cost}, а на сегодня осталось: {left}. Фото одной страницы занимает один запрос.",
         "limit_more_hint": "Нужно больше уже сегодня? Нажмите кнопку ниже. Запрос уйдёт автору бота, платить ничего не нужно.",
         "limit_more_button": "➕ Попросить ещё запросы",
         "mission_intro": "☕ Финансирование доступности\n\nYonchee создан, чтобы помогать людям, которым сложно читать. Название связано с Иваном (Yonchee): в юности у него значительно ухудшилось зрение, и это стало отправной точкой идеи продукта.",
@@ -278,13 +280,14 @@ MESSAGES = {
         "support_custom": "💡 Потік «своя сума» буде наступним кроком. Поки використовуйте пакети «чашка кави».",
         "support_bonus_activated": "✅ Бонус активовано: +{bonus} запитів до {bonus_until}.",
         "support_payment_pending": "⏳ Запит надіслано авторові бота. Коли він його схвалить, ви отримаєте повідомлення тут.",
-        "support_request_rejected": "❌ Запит підтримки не було схвалено. Спробуйте пізніше.",
+        "support_request_rejected": "❌ Прохання про додаткові запити не схвалено. Нові безкоштовні запити з'являться опівночі за UTC.",
         "precost_prompt": "⚠️ Через розмір/тип цей файл може списати близько {cost} запитів. Продовжити?",
         "precost_continue_button": "✅ Продовжити",
         "precost_cancel_button": "✖️ Скасувати",
         "precost_cancelled": "Скасовано. Обробку файлу не запущено.",
         "limits_status": "📊 Ліміти\n\nБезкоштовно сьогодні: {free_left}/{free_total}\nБонусні запити: {bonus_left}\nБонус діє до: {bonus_until}",
         "limit_reached": "⚠️ Безкоштовні запити на сьогодні закінчилися (ліміт: {free_total} на день). Нові з'являться опівночі за UTC.",
+        "limit_not_enough": "⚠️ Цьому файлу потрібно запитів: {cost}, а на сьогодні залишилося: {left}. Фото однієї сторінки займає один запит.",
         "limit_more_hint": "Потрібно більше вже сьогодні? Натисніть кнопку нижче. Запит піде авторові бота, платити нічого не потрібно.",
         "limit_more_button": "➕ Попросити ще запити",
     },
@@ -325,13 +328,14 @@ MESSAGES = {
         "support_custom": "💡 El flujo de monto propio sera el siguiente paso. Por ahora usa los paquetes de taza de cafe.",
         "support_bonus_activated": "✅ Bono activado: +{bonus} solicitudes hasta {bonus_until}.",
         "support_payment_pending": "⏳ Tu solicitud se ha enviado al autor del bot. Recibirás un mensaje aquí cuando la apruebe.",
-        "support_request_rejected": "❌ La solicitud de apoyo no fue aprobada. Inténtalo más tarde.",
+        "support_request_rejected": "❌ Tu petición de más solicitudes no fue aprobada. Habrá nuevas solicitudes gratis a medianoche UTC.",
         "precost_prompt": "⚠️ Este archivo puede consumir alrededor de {cost} solicitudes por tamano/tipo. Continuar?",
         "precost_continue_button": "✅ Continuar",
         "precost_cancel_button": "✖️ Cancelar",
         "precost_cancelled": "Cancelado. El procesamiento del archivo no se inicio.",
         "limits_status": "📊 Límites\n\nGratis hoy: {free_left}/{free_total}\nSolicitudes de bono: {bonus_left}\nBono válido hasta: {bonus_until}",
         "limit_reached": "⚠️ Las solicitudes gratis de hoy se han agotado (límite: {free_total} al día). Habrá nuevas a medianoche UTC.",
+        "limit_not_enough": "⚠️ Este archivo necesita {cost} solicitudes. Disponibles hoy: {left}. Una foto de una página gasta una solicitud.",
         "limit_more_hint": "¿Necesitas más hoy? Toca el botón de abajo. La solicitud llega al autor del bot; no hay que pagar nada.",
         "limit_more_button": "➕ Pedir más solicitudes",
     },
@@ -372,13 +376,14 @@ MESSAGES = {
         "support_custom": "💡 Der Flow fuer eigenen Betrag kommt als naechster Schritt. Nutze vorerst die Kaffeetassen-Pakete.",
         "support_bonus_activated": "✅ Bonus aktiviert: +{bonus} Anfragen bis {bonus_until}.",
         "support_payment_pending": "⏳ Deine Anfrage wurde an den Autor des Bots gesendet. Sobald er sie freigibt, bekommst du hier eine Nachricht.",
-        "support_request_rejected": "❌ Die Support-Anfrage wurde nicht freigegeben. Bitte später erneut versuchen.",
+        "support_request_rejected": "❌ Deine Bitte um mehr Anfragen wurde nicht freigegeben. Neue kostenlose Anfragen gibt es um Mitternacht UTC.",
         "precost_prompt": "⚠️ Diese Datei kann wegen Groesse/Typ etwa {cost} Anfragen verbrauchen. Fortfahren?",
         "precost_continue_button": "✅ Fortfahren",
         "precost_cancel_button": "✖️ Abbrechen",
         "precost_cancelled": "Abgebrochen. Die Dateiverarbeitung wurde nicht gestartet.",
         "limits_status": "📊 Limits\n\nHeute kostenlos: {free_left}/{free_total}\nBonus-Anfragen: {bonus_left}\nBonus gültig bis: {bonus_until}",
         "limit_reached": "⚠️ Die kostenlosen Anfragen für heute sind aufgebraucht (Limit: {free_total} pro Tag). Neue gibt es um Mitternacht UTC.",
+        "limit_not_enough": "⚠️ Diese Datei braucht {cost} Anfragen. Heute noch verfügbar: {left}. Ein Foto einer Seite braucht eine Anfrage.",
         "limit_more_hint": "Brauchst du heute noch mehr? Tippe auf die Schaltfläche unten. Die Anfrage geht an den Autor des Bots; du musst nichts bezahlen.",
         "limit_more_button": "➕ Um mehr Anfragen bitten",
     },
@@ -419,13 +424,14 @@ MESSAGES = {
         "support_custom": "💡 Le flux montant perso arrive ensuite. Pour l'instant, utilise les packs tasse de cafe.",
         "support_bonus_activated": "✅ Bonus activé : +{bonus} requêtes jusqu'au {bonus_until}.",
         "support_payment_pending": "⏳ Ta demande a été envoyée à l'auteur du bot. Tu recevras un message ici dès qu'il l'aura approuvée.",
-        "support_request_rejected": "❌ La demande de soutien n'a pas été approuvée. Réessaie plus tard.",
+        "support_request_rejected": "❌ Ta demande de requêtes supplémentaires n'a pas été approuvée. De nouvelles requêtes gratuites arrivent à minuit UTC.",
         "precost_prompt": "⚠️ Ce fichier peut consommer environ {cost} requetes selon sa taille/type. Continuer ?",
         "precost_continue_button": "✅ Continuer",
         "precost_cancel_button": "✖️ Annuler",
         "precost_cancelled": "Annule. Le traitement du fichier n'a pas demarre.",
         "limits_status": "📊 Limites\n\nGratuites aujourd'hui : {free_left}/{free_total}\nRequêtes bonus : {bonus_left}\nBonus valable jusqu'au : {bonus_until}",
         "limit_reached": "⚠️ Les requêtes gratuites d'aujourd'hui sont épuisées (limite : {free_total} par jour). De nouvelles arrivent à minuit UTC.",
+        "limit_not_enough": "⚠️ Ce fichier demande {cost} requêtes. Disponibles aujourd'hui : {left}. La photo d'une page compte pour une requête.",
         "limit_more_hint": "Besoin de plus aujourd'hui ? Appuie sur le bouton ci-dessous. La demande est envoyée à l'auteur du bot ; il n'y a rien à payer.",
         "limit_more_button": "➕ Demander plus de requêtes",
     },
@@ -466,13 +472,14 @@ MESSAGES = {
         "support_custom": "💡 Scenariusz wlasnej kwoty bedzie nastepnym krokiem. Na razie uzyj pakietow kawa.",
         "support_bonus_activated": "✅ Bonus aktywowany: +{bonus} zapytań do {bonus_until}.",
         "support_payment_pending": "⏳ Prośba została wysłana do autora bota. Gdy ją zatwierdzi, dostaniesz tutaj wiadomość.",
-        "support_request_rejected": "❌ Prośba o wsparcie nie została zatwierdzona. Spróbuj później.",
+        "support_request_rejected": "❌ Prośba o więcej zapytań nie została zatwierdzona. Nowe darmowe zapytania pojawią się o północy UTC.",
         "precost_prompt": "⚠️ Ten plik moze zuzyc okolo {cost} zapytan przez rozmiar/typ. Kontynuowac?",
         "precost_continue_button": "✅ Kontynuuj",
         "precost_cancel_button": "✖️ Anuluj",
         "precost_cancelled": "Anulowano. Przetwarzanie pliku nie zostalo uruchomione.",
         "limits_status": "📊 Limity\n\nDarmowe dziś: {free_left}/{free_total}\nZapytania bonusowe: {bonus_left}\nBonus ważny do: {bonus_until}",
         "limit_reached": "⚠️ Darmowe zapytania na dziś zostały wykorzystane (limit: {free_total} dziennie). Nowe pojawią się o północy UTC.",
+        "limit_not_enough": "⚠️ Ten plik wymaga zapytań: {cost}. Dostępne dziś: {left}. Zdjęcie jednej strony to jedno zapytanie.",
         "limit_more_hint": "Potrzebujesz więcej już dziś? Naciśnij przycisk poniżej. Prośba trafi do autora bota; nic nie trzeba płacić.",
         "limit_more_button": "➕ Poproś o więcej zapytań",
     },
@@ -513,13 +520,14 @@ MESSAGES = {
         "support_custom": "💡 O fluxo de valor proprio sera o proximo passo. Por enquanto use os pacotes de xicara de cafe.",
         "support_bonus_activated": "✅ Bônus ativado: +{bonus} pedidos até {bonus_until}.",
         "support_payment_pending": "⏳ Seu pedido foi enviado ao autor do bot. Você receberá uma mensagem aqui quando ele aprovar.",
-        "support_request_rejected": "❌ O pedido de apoio não foi aprovado. Tente novamente mais tarde.",
+        "support_request_rejected": "❌ Sua solicitação de mais pedidos não foi aprovada. Novos pedidos grátis chegam à meia-noite UTC.",
         "precost_prompt": "⚠️ Este arquivo pode consumir cerca de {cost} pedidos por tamanho/tipo. Continuar?",
         "precost_continue_button": "✅ Continuar",
         "precost_cancel_button": "✖️ Cancelar",
         "precost_cancelled": "Cancelado. O processamento do arquivo nao foi iniciado.",
         "limits_status": "📊 Limites\n\nGrátis hoje: {free_left}/{free_total}\nPedidos bônus: {bonus_left}\nBônus válido até: {bonus_until}",
         "limit_reached": "⚠️ Os pedidos grátis de hoje acabaram (limite: {free_total} por dia). Novos pedidos chegam à meia-noite UTC.",
+        "limit_not_enough": "⚠️ Este arquivo precisa de {cost} pedidos. Disponíveis hoje: {left}. A foto de uma página gasta um pedido.",
         "limit_more_hint": "Precisa de mais ainda hoje? Toque no botão abaixo. O pedido vai para o autor do bot; não é preciso pagar nada.",
         "limit_more_button": "➕ Solicitar mais pedidos",
     },
@@ -1999,12 +2007,20 @@ def _can_ask_for_more() -> bool:
     return SUPPORT_PAYMENT_MODE == "admin_stub" and bool(ADMIN_USER_IDS)
 
 
-def _limit_reached_reply(update: Update, snap: dict):
+def _limit_reached_reply(update: Update, snap: dict, cost: int):
     """(text, keyboard) for a request that the daily limit refused.
 
     One message, not two: a screen reader reads every message aloud, and the
-    button has to sit under the last thing the person hears."""
-    text = t(update, "limit_reached", free_total=snap["free_total"])
+    button has to sit under the last thing the person hears.
+
+    A large file costs 2 or 3 requests, so it can be refused while one or two
+    are still left. Saying "used up" then would be false, and the person would
+    stop sending photos that the bot would still read."""
+    left = snap["free_left"] + snap["bonus_credits"]
+    if left > 0:
+        text = t(update, "limit_not_enough", cost=cost, left=left)
+    else:
+        text = t(update, "limit_reached", free_total=snap["free_total"])
     if not _can_ask_for_more():
         return text, None
     keyboard = InlineKeyboardMarkup([[
@@ -2512,7 +2528,7 @@ async def handle_file(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
     ok, snap = _consume_quota(user_id, cost=cost)
     if not ok:
-        text, keyboard = _limit_reached_reply(update, snap)
+        text, keyboard = _limit_reached_reply(update, snap, cost)
         await update.message.reply_text(text, reply_markup=keyboard)
         log_usage(user_id, status="failure", reason="quota_exceeded",
                   file_type=file_type, file_size_kb=file_size_kb, cost_credits=cost)
@@ -2550,7 +2566,7 @@ async def on_precost_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
     ok, snap = _consume_quota(user_id, cost=cost)
     if not ok:
         context.user_data.pop("pending_precost", None)
-        text, keyboard = _limit_reached_reply(update, snap)
+        text, keyboard = _limit_reached_reply(update, snap, cost)
         await context.bot.send_message(update.effective_chat.id, text, reply_markup=keyboard)
         log_usage(user_id, status="failure", reason="quota_exceeded",
                   file_type=pending.get("file_type"), file_size_kb=pending.get("file_size_kb"),
@@ -2950,14 +2966,15 @@ async def on_support_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         ui_lang = resolve_ui_lang(update)
         log_growth_event(user_id, event_type="support_pack_click", source=pack_key)
         if SUPPORT_PAYMENT_MODE == "admin_stub":
-            log_growth_event(user_id, event_type="support_request_created", source=pack_key)
-            await context.bot.send_message(update.effective_chat.id, t(update, "support_payment_pending"))
             admin_text = (
                 f"Support approval requested\n"
                 f"User: {user_id}\n"
                 f"Pack: {pack_key}\n"
                 f"Bonus: +{pack['bonus']} / {pack['days']} days"
             )
+            # The admins first: the person is told "sent to the author" only
+            # when the request has in fact reached somebody.
+            delivered = 0
             for aid in ADMIN_USER_IDS:
                 try:
                     await context.bot.send_message(
@@ -2965,8 +2982,15 @@ async def on_support_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
                         text=admin_text,
                         reply_markup=_build_support_admin_keyboard(user_id, pack_key, ui_lang),
                     )
+                    delivered += 1
                 except Exception as ex:
                     logger.warning(f"support admin notify failed ({aid}): {ex!r}")
+            if not delivered:
+                logger.error("A request for more requests reached no admin.")
+                await context.bot.send_message(update.effective_chat.id, t(update, "generic_error"))
+                return
+            log_growth_event(user_id, event_type="support_request_created", source=pack_key)
+            await context.bot.send_message(update.effective_chat.id, t(update, "support_payment_pending"))
             return
 
         snap = _grant_bonus_credits(user_id, bonus=pack["bonus"], days=pack["days"])
@@ -3009,34 +3033,50 @@ async def on_support_admin_callback(update: Update, context: ContextTypes.DEFAUL
     except ValueError:
         return
 
+    async def close_request(verdict: str) -> None:
+        # The admin's message loses its buttons before anything is sent to the
+        # person. A person who blocked the bot cannot be written to; if that
+        # error left the buttons in place, a second tap on Approve would give
+        # the bonus a second time.
+        try:
+            await query.edit_message_text(f"{verdict}: user {target_user_id}, pack {pack_key}.")
+        except Exception as ex:
+            logger.warning(f"support request: the admin's message was not edited: {ex!r}")
+
     if action == "approve":
         snap = _grant_bonus_credits(target_user_id, bonus=pack["bonus"], days=pack["days"])
         log_growth_event(target_user_id, event_type="support_bonus_granted", source=f"admin:{pack_key}")
-        await context.bot.send_message(
-            target_user_id,
-            t_lang(ui_lang, "support_bonus_activated").format(
-                bonus=pack["bonus"],
-                bonus_until=(snap["bonus_until"] or "-"),
+        await close_request("Approved")
+        try:
+            await context.bot.send_message(
+                target_user_id,
+                t_lang(ui_lang, "support_bonus_activated").format(
+                    bonus=pack["bonus"],
+                    bonus_until=(snap["bonus_until"] or "-"),
+                )
             )
-        )
-        await context.bot.send_message(
-            target_user_id,
-            t_lang(
-                ui_lang,
-                "limits_status",
-                free_left=snap["free_left"],
-                free_total=snap["free_total"],
-                bonus_left=snap["bonus_credits"],
-                bonus_until=(snap["bonus_until"] or "-"),
+            await context.bot.send_message(
+                target_user_id,
+                t_lang(
+                    ui_lang,
+                    "limits_status",
+                    free_left=snap["free_left"],
+                    free_total=snap["free_total"],
+                    bonus_left=snap["bonus_credits"],
+                    bonus_until=(snap["bonus_until"] or "-"),
+                )
             )
-        )
-        await query.edit_message_text(f"Approved: user {target_user_id}, pack {pack_key}.")
+        except Exception as ex:
+            logger.warning(f"support request approved, but the person could not be told: {ex!r}")
         return
 
     if action == "reject":
         log_growth_event(target_user_id, event_type="support_request_rejected", source=f"admin:{pack_key}")
-        await context.bot.send_message(target_user_id, t_lang(ui_lang, "support_request_rejected"))
-        await query.edit_message_text(f"Rejected: user {target_user_id}, pack {pack_key}.")
+        await close_request("Rejected")
+        try:
+            await context.bot.send_message(target_user_id, t_lang(ui_lang, "support_request_rejected"))
+        except Exception as ex:
+            logger.warning(f"support request rejected, but the person could not be told: {ex!r}")
 
 
 def _build_unlimited_list(ui_chrome: bool = True):

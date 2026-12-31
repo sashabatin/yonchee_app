@@ -20,6 +20,11 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 os.environ.setdefault("TELEGRAM_API_TOKEN", "qa-dummy-token")
 os.environ.setdefault("BOT_ENV", "qa")
+# Empty before the import: app.py reads the local .env, and with these two set it
+# would open the shared storage account and send the test's log lines to the
+# shared telemetry. A value that is already there, even an empty one, wins.
+os.environ["AZURE_STORAGE_CONNECTION_STRING"] = ""
+os.environ["APPINSIGHTS_INSTRUMENTATIONKEY"] = ""
 sys.path.insert(0, str(REPO_ROOT))
 
 import app  # noqa: E402
@@ -43,8 +48,11 @@ class _Bot:
     def __init__(self):
         self.sent = []       # (chat_id, text, reply_markup), in order
         self.menus = []      # (commands, scope)
+        self.unreachable = set()   # chats that blocked the bot or never opened it
 
     async def send_message(self, chat_id, text, reply_markup=None, **_):
+        if chat_id in self.unreachable:
+            raise RuntimeError("Forbidden: bot was blocked by the user")
         self.sent.append((chat_id, text, reply_markup))
 
     async def set_my_commands(self, commands, scope=None):
@@ -151,8 +159,8 @@ class _World:
         for name, value in self.saved.items():
             setattr(app, name, value)
 
-    def use_up_the_day(self, uid=PERSON):
-        app.user_store.set_quota_state(uid, app._utc_today(), app.FREE_DAILY_LIMIT, 0, "")
+    def use_up_the_day(self, uid=PERSON, leave=0):
+        app.user_store.set_quota_state(uid, app._utc_today(), app.FREE_DAILY_LIMIT - leave, 0, "")
 
     def send(self, uid=PERSON, lang="en", file=None):
         context = _Context(self.bot)
@@ -197,7 +205,8 @@ def test_no_text_about_the_limit_speaks_of_paying_for_something():
     # There is no payment. "Payment simulation" and "support the project" were
     # what a person at the limit used to read.
     for lang in LANGS:
-        for key in ("limit_reached", "limit_more_hint", "limit_more_button", "support_payment_pending"):
+        for key in ("limit_reached", "limit_not_enough", "limit_more_hint", "limit_more_button",
+                    "support_payment_pending", "support_request_rejected"):
             text = app.MESSAGES[lang][key].lower()
             for word in ("simul", "имитац", "імітац", "symulac", "donat", "донат", "admin", "админ", "адмін"):
                 assert word not in text, (lang, key, word)
@@ -238,6 +247,22 @@ def test_a_large_file_refused_after_the_question_gets_the_same_message():
         assert len(w.bot.to(PERSON)) == 2 and w.read == [], w.bot.sent
 
 
+def test_a_large_file_with_one_request_left_is_not_told_that_the_day_is_used_up():
+    # A 2 MB PDF costs 2. With 1 left it is refused, but a photo would still be
+    # read: "used up" here would be false and would stop the person until tomorrow.
+    with _World() as w:
+        w.use_up_the_day(leave=1)
+        context = w.send(lang="ru", file=_Pdf())
+        w.press(app.on_precost_callback, "pre:ok", lang="ru", context=context)
+        text, markup = w.bot.to(PERSON)[-1]
+        said = app.MESSAGES["ru"]
+        assert text == said["limit_not_enough"].format(cost=2, left=1) + "\n\n" + said["limit_more_hint"], text
+        assert _buttons(markup) == [(said["limit_more_button"], "sup:pack:coffee1")]
+        assert w.read == []
+        w.send(lang="ru")
+        assert len(w.read) == 1, "the photo that still fits was not read"
+
+
 def test_nobody_is_promised_an_answer_when_no_one_would_get_the_request():
     # No admin: the request has no reader. "instant": the bonus needs no one's
     # yes, so a button would switch the limit off.
@@ -263,6 +288,29 @@ def test_the_button_puts_the_request_into_the_admins_chat_and_tells_the_person()
             f"supadm:approve:{PERSON}:coffee1:pl", f"supadm:reject:{PERSON}:coffee1:pl"]
         assert app._load_quota(PERSON)["bonus_credits"] == 0, "a bonus before anyone approved"
         assert {"event_type": "support_request_created", "source": "coffee1"} in w.growth, w.growth
+
+
+def test_the_person_is_not_told_sent_when_the_request_reached_no_admin():
+    # The admin has never opened a chat with this bot, so Telegram refuses the message.
+    with _World() as w:
+        w.use_up_the_day()
+        w.bot.unreachable.add(ADMIN)
+        w.press(app.on_support_callback, "sup:pack:coffee1", lang="fr")
+        assert w.bot.to(PERSON) == [(app.MESSAGES["fr"]["generic_error"], None)], w.bot.sent
+        assert not [e for e in w.growth if e["event_type"] == "support_request_created"], w.growth
+
+
+def test_an_approval_closes_the_request_even_when_the_person_cannot_be_written_to():
+    # Otherwise the buttons stay, nothing seems to happen, and each further tap
+    # on Approve adds another 50 requests.
+    with _World() as w:
+        w.use_up_the_day()
+        w.bot.unreachable.add(PERSON)
+        query = w.press(app.on_support_admin_callback, f"supadm:approve:{PERSON}:coffee1:en", uid=ADMIN)
+        assert query.edited == [f"Approved: user {PERSON}, pack coffee1."], query.edited
+        assert app._load_quota(PERSON)["bonus_credits"] == 50
+        query = w.press(app.on_support_admin_callback, f"supadm:reject:{PERSON}:coffee1:en", uid=ADMIN)
+        assert query.edited == [f"Rejected: user {PERSON}, pack coffee1."], query.edited
 
 
 def test_after_the_approval_the_person_is_told_in_their_language_and_the_next_page_is_read():
