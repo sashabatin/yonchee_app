@@ -169,19 +169,20 @@ MESSAGES = {
         "support_custom_button": "💰 Custom amount",
         "support_custom": "💡 Custom amount flow is next. For now, use coffee cup packs.",
         "support_bonus_activated": "✅ Bonus activated: +{bonus} requests until {bonus_until}.",
-        "support_payment_pending": "⏳ Payment simulation is waiting for admin approval. You will be notified after review.",
+        "support_payment_pending": "⏳ Your request has been sent to the bot's author. You will get a message here once it is approved.",
         "support_request_rejected": "❌ Support request was not approved. You can try again later.",
         "precost_prompt": "⚠️ This file may consume about {cost} requests due to size/type. Continue?",
         "precost_continue_button": "✅ Continue",
         "precost_cancel_button": "✖️ Cancel",
         "precost_cancelled": "Canceled. File processing was not started.",
         "limits_status": "📊 Limits\n\nFree today: {free_left}/{free_total}\nBonus credits: {bonus_left}\nBonus valid until: {bonus_until}",
-        "limit_reached": "⚠️ Today's free limit is exhausted and bonus credits are empty. Please come back tomorrow or support the project for extra requests.",
+        "limit_reached": "⚠️ Today's free requests are used up (daily limit: {free_total}). New ones arrive at midnight UTC.",
+        "limit_more_hint": "Need more today? Tap the button below. The request goes to the bot's author; there is nothing to pay.",
+        "limit_more_button": "➕ Ask for more requests",
         "mission_intro": "☕ Funding accessibility\n\nYonchee was created to help people who find reading difficult. The name is connected to Ivan (Yonchee), whose eyesight worsened significantly in his youth, and that became the starting point for this product idea.",
         "mission_short_audio": "Yonchee helps people who find reading difficult by turning photos and PDFs into voice messages inside Telegram.",
         "onboarding_start_button": "🚀 Start",
         "onboarding_listen_button": "🔊 Listen to mission",
-        "onboarding_support_button": "💙 Support the project (donate)",
         "onboarding_started": "Great. Send a photo or PDF, and I'll turn the text into a voice message.",
         "mission_audio_error": "I couldn't generate mission audio right now. Please try again in a bit.",
     },
@@ -221,21 +222,22 @@ MESSAGES = {
         "support_custom_button": "💰 Своя сумма",
         "support_custom": "💡 Поток «своя сумма» будет следующим шагом. Пока используйте пакеты «чашка кофе».",
         "support_bonus_activated": "✅ Бонус активирован: +{bonus} запросов до {bonus_until}.",
-        "support_payment_pending": "⏳ Имитация оплаты отправлена на апрув администратору. После проверки вы получите уведомление.",
+        "support_payment_pending": "⏳ Запрос отправлен автору бота. Когда он его одобрит, вы получите сообщение здесь.",
         "support_request_rejected": "❌ Запрос поддержки не был одобрен. Попробуйте позже.",
         "precost_prompt": "⚠️ Из-за размера/типа этот файл может списать около {cost} запросов. Продолжить?",
         "precost_continue_button": "✅ Продолжить",
         "precost_cancel_button": "✖️ Отмена",
         "precost_cancelled": "Отменено. Обработка файла не запускалась.",
         "limits_status": "📊 Лимиты\n\nБесплатно сегодня: {free_left}/{free_total}\nБонусные запросы: {bonus_left}\nБонус действует до: {bonus_until}",
-        "limit_reached": "⚠️ На сегодня бесплатный лимит исчерпан и бонусные запросы закончились. Возвращайтесь завтра или поддержите проект для дополнительных запросов.",
+        "limit_reached": "⚠️ Бесплатные запросы на сегодня закончились (лимит: {free_total} в день). Новые появятся в полночь по UTC.",
+        "limit_more_hint": "Нужно больше уже сегодня? Нажмите кнопку ниже. Запрос уйдёт автору бота, платить ничего не нужно.",
+        "limit_more_button": "➕ Попросить ещё запросы",
         "mission_intro": "☕ Финансирование доступности\n\nYonchee создан, чтобы помогать людям, которым сложно читать. Название связано с Иваном (Yonchee): в юности у него значительно ухудшилось зрение, и это стало отправной точкой идеи продукта.",
         # Audio-only (never displayed): Latin tokens are spelled phonetically so the
         # Russian neural voice doesn't mangle them (PDF -> "пи-ди-эф", brand -> "Йончи").
         "mission_short_audio": "Йончи помогает людям, которым сложно читать, превращая фото и пи-ди-эф в голосовые сообщения внутри Телеграма.",
         "onboarding_start_button": "🚀 Начать",
         "onboarding_listen_button": "🔊 Прослушать миссию",
-        "onboarding_support_button": "💙 Поддержать проект (донат)",
         "onboarding_started": "Отлично. Отправьте фото или PDF, и я превращу текст в голосовое сообщение.",
         "mission_audio_error": "Сейчас не удалось сгенерировать аудио миссии. Попробуйте чуть позже.",
     },
@@ -275,12 +277,16 @@ MESSAGES = {
         "support_custom_button": "💰 Своя сума",
         "support_custom": "💡 Потік «своя сума» буде наступним кроком. Поки використовуйте пакети «чашка кави».",
         "support_bonus_activated": "✅ Бонус активовано: +{bonus} запитів до {bonus_until}.",
-        "support_payment_pending": "⏳ Імітацію оплати відправлено на апрув адміну. Після перевірки ви отримаєте повідомлення.",
+        "support_payment_pending": "⏳ Запит надіслано авторові бота. Коли він його схвалить, ви отримаєте повідомлення тут.",
         "support_request_rejected": "❌ Запит підтримки не було схвалено. Спробуйте пізніше.",
         "precost_prompt": "⚠️ Через розмір/тип цей файл може списати близько {cost} запитів. Продовжити?",
         "precost_continue_button": "✅ Продовжити",
         "precost_cancel_button": "✖️ Скасувати",
         "precost_cancelled": "Скасовано. Обробку файлу не запущено.",
+        "limits_status": "📊 Ліміти\n\nБезкоштовно сьогодні: {free_left}/{free_total}\nБонусні запити: {bonus_left}\nБонус діє до: {bonus_until}",
+        "limit_reached": "⚠️ Безкоштовні запити на сьогодні закінчилися (ліміт: {free_total} на день). Нові з'являться опівночі за UTC.",
+        "limit_more_hint": "Потрібно більше вже сьогодні? Натисніть кнопку нижче. Запит піде авторові бота, платити нічого не потрібно.",
+        "limit_more_button": "➕ Попросити ще запити",
     },
     "es": {
         "welcome": "👋 ¡Bienvenido al bot Yonchee Text2Speech!",
@@ -318,12 +324,16 @@ MESSAGES = {
         "support_custom_button": "💰 Monto propio",
         "support_custom": "💡 El flujo de monto propio sera el siguiente paso. Por ahora usa los paquetes de taza de cafe.",
         "support_bonus_activated": "✅ Bono activado: +{bonus} solicitudes hasta {bonus_until}.",
-        "support_payment_pending": "⏳ La simulacion de pago fue enviada para aprobacion del admin. Recibiras una notificacion despues de la revision.",
-        "support_request_rejected": "❌ La solicitud de apoyo no fue aprobada. Intentalo mas tarde.",
+        "support_payment_pending": "⏳ Tu solicitud se ha enviado al autor del bot. Recibirás un mensaje aquí cuando la apruebe.",
+        "support_request_rejected": "❌ La solicitud de apoyo no fue aprobada. Inténtalo más tarde.",
         "precost_prompt": "⚠️ Este archivo puede consumir alrededor de {cost} solicitudes por tamano/tipo. Continuar?",
         "precost_continue_button": "✅ Continuar",
         "precost_cancel_button": "✖️ Cancelar",
         "precost_cancelled": "Cancelado. El procesamiento del archivo no se inicio.",
+        "limits_status": "📊 Límites\n\nGratis hoy: {free_left}/{free_total}\nSolicitudes de bono: {bonus_left}\nBono válido hasta: {bonus_until}",
+        "limit_reached": "⚠️ Las solicitudes gratis de hoy se han agotado (límite: {free_total} al día). Habrá nuevas a medianoche UTC.",
+        "limit_more_hint": "¿Necesitas más hoy? Toca el botón de abajo. La solicitud llega al autor del bot; no hay que pagar nada.",
+        "limit_more_button": "➕ Pedir más solicitudes",
     },
     "de": {
         "welcome": "👋 Willkommen beim Yonchee Text2Speech-Bot!",
@@ -361,12 +371,16 @@ MESSAGES = {
         "support_custom_button": "💰 Eigener Betrag",
         "support_custom": "💡 Der Flow fuer eigenen Betrag kommt als naechster Schritt. Nutze vorerst die Kaffeetassen-Pakete.",
         "support_bonus_activated": "✅ Bonus aktiviert: +{bonus} Anfragen bis {bonus_until}.",
-        "support_payment_pending": "⏳ Die Zahlungssimulation wartet auf Admin-Freigabe. Nach der Pruefung bekommst du eine Benachrichtigung.",
-        "support_request_rejected": "❌ Die Support-Anfrage wurde nicht freigegeben. Bitte spaeter erneut versuchen.",
+        "support_payment_pending": "⏳ Deine Anfrage wurde an den Autor des Bots gesendet. Sobald er sie freigibt, bekommst du hier eine Nachricht.",
+        "support_request_rejected": "❌ Die Support-Anfrage wurde nicht freigegeben. Bitte später erneut versuchen.",
         "precost_prompt": "⚠️ Diese Datei kann wegen Groesse/Typ etwa {cost} Anfragen verbrauchen. Fortfahren?",
         "precost_continue_button": "✅ Fortfahren",
         "precost_cancel_button": "✖️ Abbrechen",
         "precost_cancelled": "Abgebrochen. Die Dateiverarbeitung wurde nicht gestartet.",
+        "limits_status": "📊 Limits\n\nHeute kostenlos: {free_left}/{free_total}\nBonus-Anfragen: {bonus_left}\nBonus gültig bis: {bonus_until}",
+        "limit_reached": "⚠️ Die kostenlosen Anfragen für heute sind aufgebraucht (Limit: {free_total} pro Tag). Neue gibt es um Mitternacht UTC.",
+        "limit_more_hint": "Brauchst du heute noch mehr? Tippe auf die Schaltfläche unten. Die Anfrage geht an den Autor des Bots; du musst nichts bezahlen.",
+        "limit_more_button": "➕ Um mehr Anfragen bitten",
     },
     "fr": {
         "welcome": "👋 Bienvenue sur le bot Yonchee Text2Speech !",
@@ -403,13 +417,17 @@ MESSAGES = {
         "support_pack_3": "☕☕☕ Trois tasses · +300",
         "support_custom_button": "💰 Montant perso",
         "support_custom": "💡 Le flux montant perso arrive ensuite. Pour l'instant, utilise les packs tasse de cafe.",
-        "support_bonus_activated": "✅ Bonus active : +{bonus} requetes jusqu'au {bonus_until}.",
-        "support_payment_pending": "⏳ La simulation de paiement attend la validation admin. Tu recevras une notification apres verification.",
-        "support_request_rejected": "❌ La demande de soutien n'a pas ete approuvee. Reessaie plus tard.",
+        "support_bonus_activated": "✅ Bonus activé : +{bonus} requêtes jusqu'au {bonus_until}.",
+        "support_payment_pending": "⏳ Ta demande a été envoyée à l'auteur du bot. Tu recevras un message ici dès qu'il l'aura approuvée.",
+        "support_request_rejected": "❌ La demande de soutien n'a pas été approuvée. Réessaie plus tard.",
         "precost_prompt": "⚠️ Ce fichier peut consommer environ {cost} requetes selon sa taille/type. Continuer ?",
         "precost_continue_button": "✅ Continuer",
         "precost_cancel_button": "✖️ Annuler",
         "precost_cancelled": "Annule. Le traitement du fichier n'a pas demarre.",
+        "limits_status": "📊 Limites\n\nGratuites aujourd'hui : {free_left}/{free_total}\nRequêtes bonus : {bonus_left}\nBonus valable jusqu'au : {bonus_until}",
+        "limit_reached": "⚠️ Les requêtes gratuites d'aujourd'hui sont épuisées (limite : {free_total} par jour). De nouvelles arrivent à minuit UTC.",
+        "limit_more_hint": "Besoin de plus aujourd'hui ? Appuie sur le bouton ci-dessous. La demande est envoyée à l'auteur du bot ; il n'y a rien à payer.",
+        "limit_more_button": "➕ Demander plus de requêtes",
     },
     "pl": {
         "welcome": "👋 Witaj w bocie Yonchee Text2Speech!",
@@ -446,13 +464,17 @@ MESSAGES = {
         "support_pack_3": "☕☕☕ Trzy kawy · +300",
         "support_custom_button": "💰 Wlasna kwota",
         "support_custom": "💡 Scenariusz wlasnej kwoty bedzie nastepnym krokiem. Na razie uzyj pakietow kawa.",
-        "support_bonus_activated": "✅ Bonus aktywowany: +{bonus} zapytan do {bonus_until}.",
-        "support_payment_pending": "⏳ Symulacja platnosci czeka na akceptacje admina. Po weryfikacji dostaniesz powiadomienie.",
-        "support_request_rejected": "❌ Prosba o wsparcie nie zostala zatwierdzona. Sprobuj pozniej.",
+        "support_bonus_activated": "✅ Bonus aktywowany: +{bonus} zapytań do {bonus_until}.",
+        "support_payment_pending": "⏳ Prośba została wysłana do autora bota. Gdy ją zatwierdzi, dostaniesz tutaj wiadomość.",
+        "support_request_rejected": "❌ Prośba o wsparcie nie została zatwierdzona. Spróbuj później.",
         "precost_prompt": "⚠️ Ten plik moze zuzyc okolo {cost} zapytan przez rozmiar/typ. Kontynuowac?",
         "precost_continue_button": "✅ Kontynuuj",
         "precost_cancel_button": "✖️ Anuluj",
         "precost_cancelled": "Anulowano. Przetwarzanie pliku nie zostalo uruchomione.",
+        "limits_status": "📊 Limity\n\nDarmowe dziś: {free_left}/{free_total}\nZapytania bonusowe: {bonus_left}\nBonus ważny do: {bonus_until}",
+        "limit_reached": "⚠️ Darmowe zapytania na dziś zostały wykorzystane (limit: {free_total} dziennie). Nowe pojawią się o północy UTC.",
+        "limit_more_hint": "Potrzebujesz więcej już dziś? Naciśnij przycisk poniżej. Prośba trafi do autora bota; nic nie trzeba płacić.",
+        "limit_more_button": "➕ Poproś o więcej zapytań",
     },
     "pt": {
         "welcome": "👋 Bem-vindo ao bot Yonchee Text2Speech!",
@@ -489,13 +511,17 @@ MESSAGES = {
         "support_pack_3": "☕☕☕ Tres xicaras · +300",
         "support_custom_button": "💰 Valor proprio",
         "support_custom": "💡 O fluxo de valor proprio sera o proximo passo. Por enquanto use os pacotes de xicara de cafe.",
-        "support_bonus_activated": "✅ Bonus ativado: +{bonus} pedidos ate {bonus_until}.",
-        "support_payment_pending": "⏳ A simulacao de pagamento foi enviada para aprovacao do admin. Voce sera avisado apos a revisao.",
-        "support_request_rejected": "❌ O pedido de apoio nao foi aprovado. Tente novamente mais tarde.",
+        "support_bonus_activated": "✅ Bônus ativado: +{bonus} pedidos até {bonus_until}.",
+        "support_payment_pending": "⏳ Seu pedido foi enviado ao autor do bot. Você receberá uma mensagem aqui quando ele aprovar.",
+        "support_request_rejected": "❌ O pedido de apoio não foi aprovado. Tente novamente mais tarde.",
         "precost_prompt": "⚠️ Este arquivo pode consumir cerca de {cost} pedidos por tamanho/tipo. Continuar?",
         "precost_continue_button": "✅ Continuar",
         "precost_cancel_button": "✖️ Cancelar",
         "precost_cancelled": "Cancelado. O processamento do arquivo nao foi iniciado.",
+        "limits_status": "📊 Limites\n\nGrátis hoje: {free_left}/{free_total}\nPedidos bônus: {bonus_left}\nBônus válido até: {bonus_until}",
+        "limit_reached": "⚠️ Os pedidos grátis de hoje acabaram (limite: {free_total} por dia). Novos pedidos chegam à meia-noite UTC.",
+        "limit_more_hint": "Precisa de mais ainda hoje? Toque no botão abaixo. O pedido vai para o autor do bot; não é preciso pagar nada.",
+        "limit_more_button": "➕ Solicitar mais pedidos",
     },
 }
 DEFAULT_UI_LANG = "en"
@@ -1959,6 +1985,35 @@ def _estimate_request_cost(file_type: str, file_size_kb: Optional[int]) -> int:
     return 1
 
 
+# The pack that the "ask for more" button under the limit message asks for.
+LIMIT_REQUEST_PACK = "coffee1"
+
+
+def _can_ask_for_more() -> bool:
+    """Whether a refused user is offered the "ask for more" button.
+
+    The button files a request that an admin approves by hand; nothing is paid,
+    because there is no payment yet. With no admin nobody would get the request,
+    and in the `instant` mode the bonus would arrive with nobody asked, so in
+    both cases the text must not say that the request goes to the author."""
+    return SUPPORT_PAYMENT_MODE == "admin_stub" and bool(ADMIN_USER_IDS)
+
+
+def _limit_reached_reply(update: Update, snap: dict):
+    """(text, keyboard) for a request that the daily limit refused.
+
+    One message, not two: a screen reader reads every message aloud, and the
+    button has to sit under the last thing the person hears."""
+    text = t(update, "limit_reached", free_total=snap["free_total"])
+    if not _can_ask_for_more():
+        return text, None
+    keyboard = InlineKeyboardMarkup([[
+        InlineKeyboardButton(t(update, "limit_more_button"),
+                             callback_data=f"sup:pack:{LIMIT_REQUEST_PACK}"),
+    ]])
+    return f"{text}\n\n{t(update, 'limit_more_hint')}", keyboard
+
+
 def _build_support_admin_keyboard(user_id: int, pack_key: str, ui_lang: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         [
@@ -2026,10 +2081,11 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 def build_onboarding_keyboard(update: Update) -> InlineKeyboardMarkup:
+    # No "support the project" button while there is no way to pay: it led to
+    # packs with no price. /donate still answers, it is only not advertised.
     return InlineKeyboardMarkup([
         [InlineKeyboardButton(t(update, "onboarding_start_button"), callback_data="onb:start")],
         [InlineKeyboardButton(t(update, "onboarding_listen_button"), callback_data="onb:listen")],
-        [InlineKeyboardButton(t(update, "onboarding_support_button"), callback_data="onb:support")],
     ])
 
 def build_language_keyboard(update: Update, detected_locale, recent=None) -> InlineKeyboardMarkup:
@@ -2456,17 +2512,8 @@ async def handle_file(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
     ok, snap = _consume_quota(user_id, cost=cost)
     if not ok:
-        await update.message.reply_text(t(update, "limit_reached"))
-        await update.message.reply_text(
-            t(
-                update,
-                "limits_status",
-                free_left=snap["free_left"],
-                free_total=snap["free_total"],
-                bonus_left=snap["bonus_credits"],
-                bonus_until=(snap["bonus_until"] or "-"),
-            )
-        )
+        text, keyboard = _limit_reached_reply(update, snap)
+        await update.message.reply_text(text, reply_markup=keyboard)
         log_usage(user_id, status="failure", reason="quota_exceeded",
                   file_type=file_type, file_size_kb=file_size_kb, cost_credits=cost)
         return
@@ -2503,18 +2550,8 @@ async def on_precost_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
     ok, snap = _consume_quota(user_id, cost=cost)
     if not ok:
         context.user_data.pop("pending_precost", None)
-        await context.bot.send_message(update.effective_chat.id, t(update, "limit_reached"))
-        await context.bot.send_message(
-            update.effective_chat.id,
-            t(
-                update,
-                "limits_status",
-                free_left=snap["free_left"],
-                free_total=snap["free_total"],
-                bonus_left=snap["bonus_credits"],
-                bonus_until=(snap["bonus_until"] or "-"),
-            )
-        )
+        text, keyboard = _limit_reached_reply(update, snap)
+        await context.bot.send_message(update.effective_chat.id, text, reply_markup=keyboard)
         log_usage(user_id, status="failure", reason="quota_exceeded",
                   file_type=pending.get("file_type"), file_size_kb=pending.get("file_size_kb"),
                   cost_credits=cost)
@@ -2864,6 +2901,7 @@ async def on_onboarding_callback(update: Update, context: ContextTypes.DEFAULT_T
         return
 
     if action == "support":
+        # /start no longer shows this button; a /start message sent before that still has it.
         log_growth_event(update.effective_user.id, event_type="support_view", source="onboarding")
         await context.bot.send_message(
             update.effective_chat.id,
@@ -3221,11 +3259,12 @@ async def _post_init(application) -> None:
     # Which bot answers in which environment: dev and prod are different bots,
     # and the username is the only way to tell them apart from a Telegram client.
     logger.info(f"Bot @{application.bot.username} is up (env={BOT_ENV})")
+    # /donate is not in the menu while there is no way to pay; the command itself
+    # still answers. A person at the daily limit gets a button under that message.
     public_cmds = [
         BotCommand("start", "Start / how it works"),
         BotCommand("help", "How to use the bot"),
         BotCommand("limits", "Show today's free and bonus limits"),
-        BotCommand("donate", "Donate to get bonus requests"),
         BotCommand("language", "Set audio language (or auto-detect)"),
         BotCommand("feedback", "Send feedback / report an issue"),
     ]

@@ -49,6 +49,7 @@ names of the test bots. Read it first.
 .venv/Scripts/python.exe qa/test_llm_ocr.py
 .venv/Scripts/python.exe qa/test_speech_tier.py
 .venv/Scripts/python.exe qa/test_redact.py
+.venv/Scripts/python.exe qa/test_limits.py           # the daily limit, the request for more, the 8 languages
 python tools/prod_stats.py engine  --days 3          # Azure Read vs Claude, per day
 python tools/prod_stats.py latency --days 3          # processing time and waiting time
 python tools/prod_stats.py errors  --env dev
@@ -109,7 +110,13 @@ The tests are offline: they import `app.py` and replace every outside call.
   one stray fragment must not switch the voice.
 - **Handlers are async, the SDKs are not.** A blocking call inside a handler stalls the
   bot and Telegram sends the update again. Use `asyncio.to_thread`.
-- **Interface texts exist in 8 languages** (`MESSAGES`). A new key goes into each.
+- **Interface texts exist in 8 languages** (`MESSAGES`). A new key goes into each;
+  `qa/test_limits.py` fails on a key that a language lacks. The message about the daily
+  limit lived only in English and Russian for half a year. Six texts of the first
+  screen are still English in six languages: the test lists them.
+- **There is no payment.** A person at the daily limit gets a button that sends a
+  request to the admin's chat with the bot (Approve gives +50 requests for 30 days).
+  `/donate` and its packs are not advertised until a real way to pay exists.
 - **Some settings are set by hand on the Container Apps and are not in the workflow:**
   `ADMIN_USER_IDS`, `OCR_FALLBACK`, `FREE_DAILY_LIMIT` (dev). A deploy keeps them. A
   variable that exists only on dev does not exist on prod.
