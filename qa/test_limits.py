@@ -1095,12 +1095,13 @@ def test_the_first_screen_and_the_command_menu_do_not_offer_a_donation():
             await asyncio.sleep(0)      # lets the background description task finish
 
         asyncio.run(start_up())
-        (public, scope), (admin, admin_scope) = w.bot.menus[:2]
-        assert scope is None and admin_scope is not None
-        assert len(w.bot.menus) == 2 + len(LANGS), w.bot.menus
-        for names, _ in w.bot.menus:
+        # The default menu and one per language. The admin's chat has none of
+        # its own: the menu is the same for everybody (qa/test_ui_lang.py).
+        assert len(w.bot.menus) == 1 + len(LANGS), w.bot.menus
+        for names, scope in w.bot.menus:
+            assert scope is None, scope
             assert "donate" not in names, names
-            assert {"start", "help", "limits", "language", "interface", "feedback"} <= set(names), names
+            assert names == list(app.MENU_COMMANDS), names
 
 
 if __name__ == "__main__":

@@ -283,9 +283,52 @@ def test_the_default_menu_and_one_menu_per_language_are_registered():
         assert set(by_language) == {None, *LANGS}, sorted(map(str, by_language))
         for language, commands in by_language.items():
             names = [c.command for c in commands]
-            assert names == ["start", "help", "limits", "language", "interface", "feedback"], (language, names)
+            assert names == ["help", "language", "interface", "feedback"], (language, names)
             said = app.MESSAGES[language or "en"]
             assert [c.description for c in commands] == [said[f"cmd_{n}"] for n in names], language
+
+
+def test_the_menu_fits_the_window_it_opens_in():
+    # Telegram on Android opens the menu about four rows high and gives a name
+    # that does not fit a second row. On 2026-12-31 the owner's phone showed ten
+    # rows, one of them wrapped ("Idioma do áudio (ou detecção automática)", 40
+    # characters), and the list had to be dragged up to be seen whole. 25 leaves
+    # room for a larger font: people with low vision set one.
+    for language in LANGS:
+        commands = app._public_commands(language)
+        assert len(commands) <= 4, (language, [c.command for c in commands])
+        names = [c.description for c in commands]
+        assert len(set(names)) == len(names), (language, names)
+        for name in names:
+            assert len(name) <= 25, (language, name, len(name))
+            assert not set(name) & set("/()"), (language, name)
+    # Every text that names a command is used: one left behind by a command
+    # that went out of the menu would be translated eight times for nobody.
+    for language in LANGS:
+        left = {k for k in app.MESSAGES[language] if k.startswith("cmd_")}
+        assert left == {f"cmd_{n}" for n in app.MENU_COMMANDS}, (language, sorted(left))
+
+
+def test_what_left_the_menu_still_answers_and_is_named_somewhere():
+    wired = inspect.getsource(app.main)
+    admins = ("unlimited", "feedback_recent", "feedback_stats", "feedback_digest")
+    for name in ("start", "limits", "donate", *admins, *app.MENU_COMMANDS):
+        assert f'CommandHandler("{name}",' in wired, name
+    for language in LANGS:
+        assert "/limits" in app.MESSAGES[language]["start_free_quota"], language
+    for name in admins:
+        assert f"/{name}" in app.ADMIN_HELP, name
+
+
+def test_help_names_the_admins_commands_to_an_admin_only():
+    with _World() as w:
+        for uid, named in ((ADMIN, True), (PERSON, False)):
+            update = _Update(w.bot, uid, "uk", file=_Photo())
+            asyncio.run(app.help_command(update, _Context(w.bot)))
+            text = w.bot.to(uid)[-1][0]
+            assert text.startswith(app.MESSAGES["uk"]["help"]), text
+            assert ("/feedback_digest" in text) is named, (uid, text)
+            assert ("/unlimited" in text) is named, (uid, text)
 
 
 def test_one_refused_menu_does_not_stop_the_others():
@@ -302,21 +345,42 @@ def test_one_refused_menu_does_not_stop_the_others():
         assert [lang for _, _, lang in w.bot.menu_calls] == [None] + [c for c in app.MESSAGES if c != "ru"]
 
 
-def test_an_admins_menu_is_in_their_language_and_keeps_the_admin_commands():
+def test_an_admin_who_chose_a_language_has_the_menu_everybody_has_in_it():
     with _World() as w:
         app.user_store.set_ui_lang(ADMIN, "ru")
         _start_bot(w)
         (commands, scope, _), = [c for c in w.bot.menu_calls if c[1] is not None]
-        assert scope.chat_id == ADMIN
-        assert commands[0].description == app.MESSAGES["ru"]["cmd_start"]
-        assert "unlimited" in [c.command for c in commands]
+        assert scope.chat_id == ADMIN and w.bot.deleted == []
+        assert [c.command for c in commands] == list(app.MENU_COMMANDS)
+        assert [c.description for c in commands] == [c.description for c in app._public_commands("ru")]
         assert _row(ADMIN)["menu_sig"] == app._menu_signature(commands), _row(ADMIN)
-        for code, followed in (("de", "de"), ("auto", "fr")):
-            _choose(w, code, uid=ADMIN, lang="fr")
-            commands, scope, _ = w.bot.menu_calls[-1]
-            assert scope.chat_id == ADMIN and w.bot.deleted == []
-            assert commands[0].description == app.MESSAGES[followed]["cmd_start"], code
-            assert "feedback_digest" in [c.command for c in commands], code
+        _choose(w, "de", uid=ADMIN, lang="fr")
+        commands, scope, _ = w.bot.menu_calls[-1]
+        assert scope.chat_id == ADMIN and w.bot.deleted == []
+        assert [c.description for c in commands] == [c.description for c in app._public_commands("de")]
+        _choose(w, "auto", uid=ADMIN, lang="fr")
+        assert [scope.chat_id for scope in w.bot.deleted] == [ADMIN], "the chat kept a menu of its own"
+        assert _row(ADMIN)["menu_sig"] == ""
+
+
+def test_the_menu_an_older_release_gave_an_admins_chat_is_taken_away_at_start():
+    # Until 2026-12-31 an admin's chat had its own menu with the admin's
+    # commands. The release before /interface stored no signature of it (prod),
+    # the first one with /interface did (dev): neither may keep it. A chat's
+    # menu wins over the menu of the language, so it would stay for good.
+    for stored in ({}, {"menu_sig": "ten-rows"}, {"menu_sig": "ten-rows", "tg_lang": "pt"}):
+        with _World() as w:
+            if stored.get("menu_sig"):
+                app.user_store.set_menu_sig(ADMIN, stored["menu_sig"])
+            if stored.get("tg_lang"):
+                app.user_store.set_tg_lang(ADMIN, stored["tg_lang"])
+            _start_bot(w)
+            assert [c for c in w.bot.menu_calls if c[1] is not None] == [], stored
+            assert [scope.chat_id for scope in w.bot.deleted] == [ADMIN], stored
+            assert _row(ADMIN).get("menu_sig", "") == "", (stored, _row(ADMIN))
+            before = len(w.bot.menus), len(w.bot.deleted)
+            _arrive(w, uid=ADMIN, lang="pt")
+            assert (len(w.bot.menus), len(w.bot.deleted)) == before, "the next update touched the menu again"
 
 
 def test_an_admins_menu_is_left_alone_when_the_store_does_not_answer_at_start():
@@ -325,6 +389,7 @@ def test_an_admins_menu_is_left_alone_when_the_store_does_not_answer_at_start():
         app.user_store.deaf = True
         _start_bot(w)
         assert [c for c in w.bot.menu_calls if c[1] is not None] == []
+        assert w.bot.deleted == [], "a chosen language would have lost its menu"
 
 
 def test_a_choice_sets_the_menu_of_the_chat_in_that_language():
@@ -332,8 +397,8 @@ def test_a_choice_sets_the_menu_of_the_chat_in_that_language():
         _choose(w, "es")
         (commands, scope, language), = w.bot.menu_calls
         assert scope.chat_id == PERSON and language is None
-        assert [c.description for c in commands][0] == app.MESSAGES["es"]["cmd_start"]
-        assert "unlimited" not in [c.command for c in commands]
+        assert [c.description for c in commands][0] == app.MESSAGES["es"]["cmd_help"]
+        assert [c.command for c in commands] == list(app.MENU_COMMANDS)
         assert _row()["menu_sig"] == app._menu_signature(commands)
 
 
@@ -862,7 +927,7 @@ def test_one_menu_at_a_time_per_person_and_the_new_choice_lands_last():
             assert len(started) == 1, "the new menu did not wait for the running one"
             gate.set()
             await choice
-            assert landed == [app.MESSAGES[c]["cmd_start"] for c in ("es", "uk")], landed
+            assert landed == [app.MESSAGES[c]["cmd_help"] for c in ("es", "uk")], landed
 
         asyncio.run(go())
 

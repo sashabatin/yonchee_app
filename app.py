@@ -204,12 +204,10 @@ MESSAGES = {
         "interface_current": "{lang} — current",
         "interface_set": "✅ Interface language: {lang}.",
         "interface_auto_set": "✅ The interface follows the language of your Telegram again. Now: {lang}.",
-        "cmd_start": "Start / how it works",
         "cmd_help": "How to use the bot",
-        "cmd_limits": "Show today's free and bonus limits",
-        "cmd_language": "Set audio language (or auto-detect)",
+        "cmd_language": "Audio language",
         "cmd_interface": "Interface language",
-        "cmd_feedback": "Send feedback / report an issue",
+        "cmd_feedback": "Send feedback",
     },
     "ru": {
         "welcome": "👋 Добро пожаловать в бот Yonchee Text2Speech!",
@@ -274,12 +272,10 @@ MESSAGES = {
         "interface_current": "{lang} — сейчас",
         "interface_set": "✅ Язык интерфейса: {lang}.",
         "interface_auto_set": "✅ Интерфейс снова следует языку вашего Telegram. Сейчас: {lang}.",
-        "cmd_start": "Начало / как это работает",
         "cmd_help": "Как пользоваться ботом",
-        "cmd_limits": "Бесплатные и бонусные запросы на сегодня",
-        "cmd_language": "Язык озвучки (или автоопределение)",
+        "cmd_language": "Язык озвучки",
         "cmd_interface": "Язык интерфейса",
-        "cmd_feedback": "Оставить отзыв / сообщить о проблеме",
+        "cmd_feedback": "Оставить отзыв",
     },
     "uk": {
         "welcome": "👋 Ласкаво просимо до бота Yonchee Text2Speech!",
@@ -344,12 +340,10 @@ MESSAGES = {
         "interface_current": "{lang} — зараз",
         "interface_set": "✅ Мова інтерфейсу: {lang}.",
         "interface_auto_set": "✅ Інтерфейс знову відповідає мові вашого Telegram. Зараз: {lang}.",
-        "cmd_start": "Початок / як це працює",
         "cmd_help": "Як користуватися ботом",
-        "cmd_limits": "Безкоштовні та бонусні запити на сьогодні",
-        "cmd_language": "Мова озвучення (або автовизначення)",
+        "cmd_language": "Мова озвучення",
         "cmd_interface": "Мова інтерфейсу",
-        "cmd_feedback": "Залишити відгук / повідомити про проблему",
+        "cmd_feedback": "Залишити відгук",
     },
     "es": {
         "welcome": "👋 ¡Bienvenido al bot Yonchee Text2Speech!",
@@ -413,12 +407,10 @@ MESSAGES = {
         "interface_current": "{lang} — actual",
         "interface_set": "✅ Idioma de la interfaz: {lang}.",
         "interface_auto_set": "✅ La interfaz vuelve a seguir el idioma de tu Telegram. Ahora: {lang}.",
-        "cmd_start": "Inicio / cómo funciona",
         "cmd_help": "Cómo usar el bot",
-        "cmd_limits": "Solicitudes gratis y de bono de hoy",
-        "cmd_language": "Idioma del audio (o detección automática)",
+        "cmd_language": "Idioma del audio",
         "cmd_interface": "Idioma de la interfaz",
-        "cmd_feedback": "Enviar un comentario / informar de un problema",
+        "cmd_feedback": "Enviar un comentario",
     },
     "de": {
         "welcome": "👋 Willkommen beim Yonchee Text2Speech-Bot!",
@@ -482,12 +474,10 @@ MESSAGES = {
         "interface_current": "{lang} — aktuell",
         "interface_set": "✅ Sprache der Oberfläche: {lang}.",
         "interface_auto_set": "✅ Die Oberfläche folgt wieder der Sprache deines Telegram. Jetzt: {lang}.",
-        "cmd_start": "Start / so funktioniert es",
         "cmd_help": "So benutzt du den Bot",
-        "cmd_limits": "Kostenlose und Bonus-Anfragen für heute",
-        "cmd_language": "Audiosprache (oder automatisch erkennen)",
+        "cmd_language": "Audiosprache",
         "cmd_interface": "Sprache der Oberfläche",
-        "cmd_feedback": "Feedback senden / Problem melden",
+        "cmd_feedback": "Feedback senden",
     },
     "fr": {
         "welcome": "👋 Bienvenue sur le bot Yonchee Text2Speech !",
@@ -551,12 +541,10 @@ MESSAGES = {
         "interface_current": "{lang} — actuellement",
         "interface_set": "✅ Langue de l'interface : {lang}.",
         "interface_auto_set": "✅ L'interface suit de nouveau la langue de ton Telegram. Maintenant : {lang}.",
-        "cmd_start": "Démarrer / comment ça marche",
         "cmd_help": "Comment utiliser le bot",
-        "cmd_limits": "Requêtes gratuites et bonus du jour",
-        "cmd_language": "Langue de l'audio (ou détection automatique)",
+        "cmd_language": "Langue de l'audio",
         "cmd_interface": "Langue de l'interface",
-        "cmd_feedback": "Envoyer un retour / signaler un problème",
+        "cmd_feedback": "Envoyer un retour",
     },
     "pl": {
         "welcome": "👋 Witaj w bocie Yonchee Text2Speech!",
@@ -620,12 +608,10 @@ MESSAGES = {
         "interface_current": "{lang} — obecnie",
         "interface_set": "✅ Język interfejsu: {lang}.",
         "interface_auto_set": "✅ Interfejs znów podąża za językiem twojego Telegrama. Teraz: {lang}.",
-        "cmd_start": "Start / jak to działa",
         "cmd_help": "Jak korzystać z bota",
-        "cmd_limits": "Darmowe i bonusowe zapytania na dziś",
-        "cmd_language": "Język audio (lub wykrywanie automatyczne)",
+        "cmd_language": "Język audio",
         "cmd_interface": "Język interfejsu",
-        "cmd_feedback": "Wyślij opinię / zgłoś problem",
+        "cmd_feedback": "Wyślij opinię",
     },
     "pt": {
         "welcome": "👋 Bem-vindo ao bot Yonchee Text2Speech!",
@@ -689,12 +675,10 @@ MESSAGES = {
         "interface_current": "{lang} — atual",
         "interface_set": "✅ Idioma da interface: {lang}.",
         "interface_auto_set": "✅ A interface volta a seguir o idioma do seu Telegram. Agora: {lang}.",
-        "cmd_start": "Início / como funciona",
         "cmd_help": "Como usar o bot",
-        "cmd_limits": "Pedidos grátis e de bônus de hoje",
-        "cmd_language": "Idioma do áudio (ou detecção automática)",
+        "cmd_language": "Idioma do áudio",
         "cmd_interface": "Idioma da interface",
-        "cmd_feedback": "Enviar comentário / relatar um problema",
+        "cmd_feedback": "Enviar comentário",
     },
 }
 DEFAULT_UI_LANG = "en"
@@ -2643,8 +2627,12 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     # from an older version (current UI uses inline buttons). No-op for new users.
     # The hint about /interface is here and in /start only: "help" also follows
     # every page, and it would be read aloud each time.
-    await update.message.reply_text(f"{t(update, 'help')}\n\n{t(update, 'interface_hint')}",
-                                    reply_markup=ReplyKeyboardRemove())
+    text = f"{t(update, 'help')}\n\n{t(update, 'interface_hint')}"
+    if _is_admin(update):
+        # The admin's commands are not in the menu (MENU_COMMANDS); this is
+        # where an admin finds them. _is_admin is true in their own chat only.
+        text = f"{text}\n\n{ADMIN_HELP}"
+    await update.message.reply_text(text, reply_markup=ReplyKeyboardRemove())
 
 
 async def limits_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -3574,29 +3562,36 @@ async def on_interface_callback(update: Update, context: ContextTypes.DEFAULT_TY
         running = _menu_tasks.get(user.id)
         if running and not running.done():
             await asyncio.wait({running})
-        commands, sig = _chat_menu(user.id, lang, wanted)
+        commands, sig = _chat_menu(lang, wanted)
         await _set_chat_menu(context.bot, chat.id, user.id, commands, sig)
     log_growth_event(user.id, event_type="ui_lang_set", source=choice)
 
 
+# The menu is four commands, each named in a few words, and it is the same for
+# everybody. Telegram on Android opens it about four rows high: what is below
+# hides until the sheet is dragged up, and a name that does not fit its row
+# takes a second one. With six commands, four more for an admin and names such
+# as "Audio language (or auto-detect)" the owner's phone showed ten rows on
+# 2026-12-31. A screen reader also reads every row on the way to the one wanted.
+# What is not in the menu still answers when typed: /start; /limits, which the
+# first screen names; /donate, not advertised while there is no way to pay (a
+# person at the daily limit gets a button instead); and the admin's commands,
+# which /help lists for an admin (ADMIN_HELP). qa/test_ui_lang.py holds the
+# menu to four rows and each name to one row.
+MENU_COMMANDS = ("help", "language", "interface", "feedback")
+
+ADMIN_HELP = (
+    "Admin commands (only an admin gets this part):\n"
+    "/unlimited: who has unlimited access, with a button to revoke it; "
+    "/unlimited <id> grants it\n"
+    "/feedback_recent: the last 10 feedback messages\n"
+    "/feedback_stats: feedback in numbers\n"
+    "/feedback_digest: what to improve, by Claude"
+)
+
+
 def _public_commands(lang: str) -> list:
-    # /donate is not in the menu while there is no way to pay; the command itself
-    # still answers. A person at the daily limit gets a button under that message.
-    return [BotCommand(name, t_lang(lang, f"cmd_{name}"))
-            for name in ("start", "help", "limits", "language", "interface", "feedback")]
-
-
-def _menu_commands(lang: str, admin: bool) -> list:
-    if not admin:
-        return _public_commands(lang)
-    # Admins also see the owner-only commands in their personal menu (scoped by
-    # chat), so they're discoverable without exposing them to regular users.
-    return _public_commands(lang) + [
-        BotCommand("unlimited", "Admin: grant/list unlimited access"),
-        BotCommand("feedback_recent", "Admin: last 10 feedback"),
-        BotCommand("feedback_stats", "Admin: feedback stats"),
-        BotCommand("feedback_digest", "Admin: AI improvement digest"),
-    ]
+    return [BotCommand(name, t_lang(lang, f"cmd_{name}")) for name in MENU_COMMANDS]
 
 
 def _menu_signature(commands: list) -> str:
@@ -3604,13 +3599,12 @@ def _menu_signature(commands: list) -> str:
     return hashlib.sha1(listed.encode("utf-8")).hexdigest()[:12]
 
 
-def _chat_menu(user_id, lang: str, chosen: str):
+def _chat_menu(lang: str, chosen: str):
     """(commands, signature) of the menu that belongs to this private chat
     alone, or (None, "") when the default menu of their language is the one."""
-    admin = str(user_id) in ADMIN_USER_IDS
-    if not chosen and not admin:
+    if not chosen:
         return None, ""
-    commands = _menu_commands(lang, admin)
+    commands = _public_commands(lang)
     return commands, _menu_signature(commands)
 
 
@@ -3642,10 +3636,10 @@ def _heal_chat_menu(update: Update, context: ContextTypes.DEFAULT_TYPE,
     user_id = update.effective_user.id
     if chat is None or chat.type != "private" or not (chosen or stored_sig):
         return
-    # A menu can be set again on every update: when the menu_sig write keeps
-    # failing (the store cannot write at all then), or for an admin who switches
-    # between clients in two languages. Accepted: the call is in the background.
-    commands, sig = _chat_menu(user_id, lang, chosen)
+    # A menu can be set again on every update when the menu_sig write keeps
+    # failing (the store cannot write at all then). Accepted: the call is in
+    # the background.
+    commands, sig = _chat_menu(lang, chosen)
     running = _menu_tasks.get(user_id)
     if sig == stored_sig or (running and not running.done()):
         return
@@ -4214,19 +4208,28 @@ async def _post_init(application) -> None:
         await application.bot.set_my_commands(_public_commands(DEFAULT_UI_LANG))
     except Exception as ex:
         logger.warning(f"set_my_commands failed: {ex!r}")
+    # Before the menu became the same for everybody (MENU_COMMANDS), every start
+    # gave each admin's chat a menu of its own, with the admin's commands in it;
+    # prod ran that code until this one. A chat's menu wins over the menu of a language,
+    # and nothing else would take that one away: _heal_chat_menu looks only at a
+    # person who chose a language or has a stored signature, and an admin from
+    # before /interface has neither. So each start puts an admin's chat where
+    # everybody's is: the menu of the language they chose, or none of its own.
     for uid in ADMIN_USER_IDS:
         try:
             user_id = int(uid)
             row = user_store.get_user_quick(user_id) or {}
             if not user_store.last_read_ok:
-                # Telegram keeps the menu of the last start. An English one set
-                # over a chosen language would stay: the stored signature says
-                # that the right menu is there.
+                # Telegram keeps the menu of the last start. Taking it away on
+                # an answer that did not come would drop a chosen language.
                 continue
-            commands = _menu_commands(_stored_ui_lang(row, DEFAULT_UI_LANG), admin=True)
-            await _set_chat_menu(application.bot, user_id, user_id, commands, _menu_signature(commands))
+            chosen = str(row.get("ui_lang") or "")
+            if chosen not in MESSAGES:
+                chosen = ""
+            commands, sig = _chat_menu(chosen, chosen)
+            await _set_chat_menu(application.bot, user_id, user_id, commands, sig)
         except Exception as ex:
-            logger.warning(f"set_my_commands (admin {uid}) failed: {ex!r}")
+            logger.warning(f"The command menu of admin {uid} was not set: {ex!r}")
 
     async def later():
         await _set_localized_menus(application.bot)

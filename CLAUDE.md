@@ -140,8 +140,15 @@ The tests are offline: they import `app.py` and replace every outside call.
   older one. A message that goes out without the person's update (the automatic
   approval, the admin's answer) takes the language from the stored row
   (`_stored_ui_lang`); the closure or the button is the fallback for a row with
-  neither field. A new command goes into
-  `_public_commands` and needs its `cmd_*` text in all languages.
+  neither field.
+- **The command menu is four rows, the same for everybody** (`MENU_COMMANDS`).
+  Telegram on Android opens it about four rows high, and a name that does not fit its
+  row takes a second one: on 2026-12-31 the owner's phone showed ten rows (six commands,
+  four more for an admin, one name wrapped) and the list had to be dragged up. A new
+  command answers when typed and is named in a text; it enters the menu only in place of
+  another, with a `cmd_*` name of a few words in all languages (`qa/test_ui_lang.py`
+  holds four rows and 25 characters). The admin's commands are listed by `/help` for an
+  admin (`ADMIN_HELP`), not in the menu.
 - **Calls to the store stay on the event-loop thread**, without `asyncio.to_thread`:
   `last_read_ok` is one flag for everybody, and a read in another thread could flip it
   between another caller's `get_user` and its check.
@@ -155,10 +162,12 @@ The tests are offline: they import `app.py` and replace every outside call.
   the page through uncounted, so a shorter read cannot give twice, it only reads pages
   for free while the storage is down. `prod_stats errors` shows errors only; a failed
   read and a slow one are warnings, found with `prod_stats logs --grep`.
-- **The command menus live at Telegram**, one per language and one per chat that needs
-  its own. Code from before `/interface` overwrites only the default menu and the
-  admins', so after going back past that release people still see `/interface` and get
-  silence; see "Going back" in the `deploy-check` skill.
+- **The command menus live at Telegram**, one per language and one per chat of a person
+  who chose a language. A chat's menu wins over the menu of a language, so a menu left
+  in a chat stays until it is deleted for that chat: every start takes away the one
+  that older code gave each admin's chat. Code from before `/interface` overwrites only
+  the default menu and the admins', so after going back past that release people still
+  see `/interface` and get silence; see "Going back" in the `deploy-check` skill.
 - **There is no payment.** A person at the daily limit gets a button that sends a
   request to the admin's chat with the bot (Approve gives +50 requests for 30 days).
   `/donate` and its packs are not advertised until a real way to pay exists.
