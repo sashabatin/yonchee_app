@@ -134,7 +134,7 @@ The tests are offline: they import `app.py` and replace every outside call.
 - **The interface language is chosen or followed, and the two must not mix**
   (`/interface`). `ui_lang` in the person's row holds only an explicit choice; the
   language of their Telegram goes to `tg_lang` and is never written to `ui_lang`, or a
-  guess would turn into a choice. For the language, the row is read once per update
+  guess would turn into a choice. For the language, the row is read once per update (once more if that fails at once)
   (`_before_update`, the one handler of group -1: a second one there would never run)
   and `t()` uses what was found; the language_code of the update in hand wins over an
   older one. A message that goes out without the person's update (the automatic
@@ -145,11 +145,16 @@ The tests are offline: they import `app.py` and replace every outside call.
 - **Calls to the store stay on the event-loop thread**, without `asyncio.to_thread`:
   `last_read_ok` is one flag for everybody, and a read in another thread could flip it
   between another caller's `get_user` and its check.
-- **The read ahead of every handler has its own short limit** (`get_user_quick`,
-  `QUICK_READ_LIMITS`): with the SDK's defaults a silent storage holds the whole bot
-  for about 20 minutes. The other reads and the writes keep the defaults: a write the
-  client gave up on can still land after the read-back said "not there", and a bonus
-  would be given twice. Changing that is the owner's decision.
+- **The calls this release added have their own short limit** (`QUICK_CALL_LIMITS`):
+  the read ahead of every handler and the read-back of a choice (`get_user_quick`),
+  and the writes of `ui_lang`, `tg_lang` and `menu_sig`. With the SDK's defaults a
+  silent storage holds the whole bot for about 20 minutes on one read. Writes that
+  give or take a bonus keep the defaults: a write that lands after the read-back said
+  "not there" gives twice. The reads of the page path keep them only because
+  shortening them is the owner's decision: after a failed read `_consume_quota` lets
+  the page through uncounted, so a shorter read cannot give twice, it only reads pages
+  for free while the storage is down. `prod_stats errors` shows errors only; a failed
+  read and a slow one are warnings, found with `prod_stats logs --grep`.
 - **The command menus live at Telegram**, one per language and one per chat that needs
   its own. Code from before `/interface` overwrites only the default menu and the
   admins', so after going back past that release people still see `/interface` and get

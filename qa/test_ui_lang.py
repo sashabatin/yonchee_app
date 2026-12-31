@@ -10,7 +10,13 @@ admin's answer), and a guess from Telegram must never turn into a choice.
 Offline, on the fakes of qa/test_limits.py. Run:  python qa/test_ui_lang.py
 """
 import asyncio
+import base64
 import inspect
+import time
+
+import requests
+from azure.core.pipeline.transport import RequestsTransport
+from azure.data.tables import TableServiceClient
 
 from test_limits import (ADMIN, LANGS, PERSON, _Bot, _Context, _Message, _Photo, _Update, _World,
                          _buttons, app, ResourceNotFoundError, BadRequest)
@@ -68,7 +74,7 @@ class _Table:
     """Azure Table Storage as a dict: rows merge, as the real default mode does."""
 
     def __init__(self):
-        self.rows, self.writes, self.reads = {}, [], []
+        self.rows, self.writes, self.reads, self.options = {}, [], [], []
 
     def get_entity(self, partition, row_key, **options):
         self.reads.append(options)
@@ -76,7 +82,8 @@ class _Table:
             raise ResourceNotFoundError("no such row")
         return dict(self.rows[(partition, row_key)])
 
-    def upsert_entity(self, entity):
+    def upsert_entity(self, entity, **options):
+        self.options.append(options)
         self.writes.append(dict(entity))
         self.rows.setdefault((entity["PartitionKey"], entity["RowKey"]), {}).update(entity)
 
@@ -120,12 +127,20 @@ def test_the_choice_comes_first_then_telegram_then_english():
 
 
 def test_following_telegram_never_writes_a_choice():
-    with _World() as w:
-        for lang in ("de", "fr", "ka", None):
+    # Each step is a fresh person in a fresh process: nothing is remembered from
+    # the step before.
+    for lang, heard in (("de", "de"), ("fr", "fr"), ("ka", "en"), (None, "en")):
+        with _World() as w:
             _arrive(w, lang=lang)
-            assert _heard(w, lang=lang) == _said(app._pick_ui_lang(None, lang)), lang
+            assert _heard(w, lang=lang) == _said(heard), lang
             assert not _row().get("ui_lang"), (lang, _row())
-        assert w.bot.menus == [] and w.bot.deleted == [], "a menu of its own for someone who chose nothing"
+            assert w.bot.menus == [] and w.bot.deleted == [], "a menu of its own for someone who chose nothing"
+
+
+def test_only_two_letters_count_as_a_telegram_language():
+    for junk in ("", None, "1x", "e", "12", "-"):
+        assert app._tg_code(junk) == "", junk
+    assert app._tg_code("EN-us") == "en"
 
 
 def test_a_choice_made_in_one_container_is_heard_in_another():
@@ -192,9 +207,58 @@ def test_the_automatic_approval_speaks_the_stored_language():
             w.ask(lang="fr")
             app.user_store._d[PERSON].update(stored)      # chosen after the timer was started
             w.wait(11)
-            assert w.settle(lang=given) is True
+            assert _timer_settles(w, given) is True
             text = w.bot.to(PERSON)[-1][0]
             assert text.startswith(app.MESSAGES[heard]["support_bonus_activated"].split("{")[0]), (stored, text)
+
+
+def _timer_settles(w, lang):
+    return asyncio.run(app._settle_due_request(w.bot, PERSON, lang, stored_lang=True))
+
+
+def test_the_timer_of_a_request_asks_the_row_for_the_language():
+    class _NoWait:
+        async def sleep(self, seconds):
+            pass
+
+        def __getattr__(self, name):
+            return getattr(asyncio, name)
+
+    with _World() as w:
+        w.use_up_the_day()
+        w.ask(lang="fr")
+        app.user_store.set_ui_lang(PERSON, "de")
+        w.wait(11)
+
+        async def fire():
+            app._start_auto_approval(w.bot, PERSON, "fr")
+            await asyncio.gather(*app._auto_approval_tasks)
+
+        saved, app.asyncio = app.asyncio, _NoWait()
+        try:
+            asyncio.run(fire())
+        finally:
+            app.asyncio = saved
+        text = w.bot.to(PERSON)[-1][0]
+        assert text.startswith(app.MESSAGES["de"]["support_bonus_activated"].split("{")[0]), text
+
+
+def test_a_bonus_that_arrives_with_an_update_speaks_the_language_of_that_update():
+    # The write of tg_lang was lost: the row still says German.
+    with _World() as w:
+        app.user_store.set_tg_lang(PERSON, "de")
+        app.user_store.set_tg_lang = lambda *_: None
+        w.use_up_the_day()
+        w.ask(lang="fr")
+        w.wait(11)
+        before = len(w.bot.to(PERSON))
+        update = _Update(w.bot, PERSON, "fr", file=_Photo())
+        _arrive(w, update=update)
+        asyncio.run(app.limits_command(update, _Context(w.bot)))
+        bonus, limits = [text for text, _ in w.bot.to(PERSON)[before:]]
+        french = app.MESSAGES["fr"]
+        assert bonus.startswith(french["support_bonus_activated"].split("{")[0]), bonus
+        assert limits.startswith(french["limits_status"].split("{")[0]), limits
 
 
 def test_the_admins_answer_speaks_the_stored_language():
@@ -536,14 +600,65 @@ def test_start_and_help_name_the_command_and_the_text_after_a_page_does_not():
     with _World() as w:
         w.press(app.on_onboarding_callback, "onb:start")
         assert w.bot.sent and not any("/interface" in text for _, text, _ in w.bot.sent)
-    # "help" follows every page from several places; the hint is added in two.
-    assert inspect.getsource(app).count("t(update, 'interface_hint')") == 2
+
+
+def test_nothing_said_about_a_page_names_the_command():
+    # A page that is read and a page with no text on it, through the real path:
+    # what follows either is heard after every page.
+    for found in ("Hello page", ""):
+        said, voices = [], []
+
+        def extract_text(path, file_type, hint):
+            return app.OcrResult(found, 1, "en", 1.0, 1.0, None, False)
+
+        def synthesize(text, locale2, out_path, segments):
+            with open(out_path, "wb") as out:
+                out.write(b"qa")
+            return _Result(), "free"
+
+        class _Result:
+            reason = app.ResultReason.SynthesizingAudioCompleted
+
+        class _File:
+            async def download_to_drive(self, path):
+                with open(path, "wb") as out:
+                    out.write(b"qa")
+
+        class _Status:
+            message_id = 1
+
+            async def edit_text(self, text, **_):
+                said.append(text)
+
+            async def delete(self):
+                pass
+
+        async def send_message(chat_id, text, reply_markup=None, **_):
+            said.append(text)
+            return _Status()
+
+        async def send_voice(**_):
+            voices.append(1)
+
+        async def get_file(file_id):
+            return _File()
+
+        w = _World()
+        w.new["_process_file_payload"] = app._process_file_payload      # the real one
+        w.new["extract_text"] = extract_text
+        w.new["synthesize_with_tier"] = synthesize
+        w.new["_audio_seconds"] = lambda result: 1
+        with w:
+            w.bot.send_message, w.bot.send_voice, w.bot.get_file = send_message, send_voice, get_file
+            w.send()
+        assert app.MESSAGES["en"]["help"] in said and len(voices) == (1 if found else 0), (found, said)
+        assert not [text for text in said if "/interface" in text], said
 
 
 # --- the limit on the read that everything waits for ----------------------------
 
 def test_the_reads_ahead_of_the_handlers_are_limited_and_the_others_are_not():
-    limits = app.QUICK_READ_LIMITS
+    limits = app.QUICK_CALL_LIMITS
     assert limits == {"connection_timeout": 3, "read_timeout": 5, "retry_total": 1,
                       "retry_connect": 1, "retry_read": 1, "retry_status": 0}
     table = _Table()
@@ -564,6 +679,156 @@ def test_the_reads_ahead_of_the_handlers_are_limited_and_the_others_are_not():
 
         table.get_entity = no_answer
         assert app.user_store.get_user_quick(PERSON) == {} and app.user_store.last_read_ok is False
+
+
+def test_the_writes_of_the_language_and_the_menu_are_limited_and_the_others_are_not():
+    table = _Table()
+    store = _container(table)
+    limits = app.QUICK_CALL_LIMITS
+    store.set_ui_lang(PERSON, "uk")
+    store.set_tg_lang(PERSON, "pl")
+    store.set_menu_sig(PERSON, "abc")
+    assert table.options == [limits] * 3, table.options
+    del table.options[:]
+    store.set_quota_state(PERSON, "2027-01-01", 1, 50, "2027-02-01")
+    store.set_request(PERSON, "coffee1", 1, True, "")
+    store.set_auto_approved(PERSON, 1)
+    store.set_unlimited(PERSON, True)
+    store.set_default_lang(PERSON, "de")
+    store.add_recent_lang(PERSON, "de")
+    store.set_awaiting_feedback(PERSON, True)
+    assert table.options == [{}] * 7 and all(options == {} for options in table.reads), table.options
+
+
+def test_the_read_back_of_a_choice_is_limited():
+    table = _Table()
+    with _World() as w:
+        app.user_store = _container(table)
+        _choose(w, "uk")
+        assert table.reads and table.reads[0] == app.QUICK_CALL_LIMITS, table.reads
+
+
+def test_the_installed_library_obeys_the_limits():
+    # The tests above show that the options are passed; azure-core is not pinned,
+    # and an option it stops knowing is dropped without a word. So the real
+    # client, with a network that only fails. The default path is left out: its
+    # retries sleep for seconds.
+    slept = []
+
+    class _Transport(RequestsTransport):
+        def sleep(self, duration):
+            slept.append(duration)
+
+    class _Session:
+        def __init__(self, error):
+            self.error, self.calls = error, []
+
+        def request(self, method, url, **kwargs):
+            self.calls.append((method, kwargs.get("timeout")))
+            raise self.error("qa: no answer")
+
+        def close(self):
+            pass
+
+    key = base64.b64encode(b"qa" * 16).decode()
+    connection = f"DefaultEndpointsProtocol=https;AccountName=qa;AccountKey={key};EndpointSuffix=core.windows.net"
+    for error in (requests.exceptions.ConnectTimeout, requests.exceptions.ReadTimeout):
+        for call, attempts in ((lambda store: store.get_user_quick(PERSON), ["GET", "GET"]),
+                               (lambda store: store.set_tg_lang(PERSON, "pl"), ["PATCH"])):
+            session = _Session(error)
+            service = TableServiceClient.from_connection_string(connection,
+                                                                transport=_Transport(session=session))
+            store = _container(service.get_table_client("users"))
+            saved, app.logger = app.logger, _Quiet()
+            try:
+                call(store)
+            finally:
+                app.logger = saved
+            assert session.calls == [(method, (3, 5)) for method in attempts], (error.__name__, session.calls)
+            assert not [s for s in slept if s], slept
+
+
+# --- one storage error, and a slow read -----------------------------------------
+
+def test_a_read_that_failed_at_once_is_made_once_more():
+    class _Once(_Deaf):
+        fail = 0
+
+        def get_user(self, user_id):
+            self.reads += 1
+            self.last_read_ok = self.fail <= 0
+            self.fail -= 1
+            return app._MemoryStore.get_user(self, user_id) if self.last_read_ok else {}
+
+    with _World() as w:
+        store = app.user_store = _Once()
+        store.set_ui_lang(PERSON, "uk")
+        store.fail = 1
+        _arrive(w, lang="pl")
+        assert store.reads == 2 and _heard(w, lang="pl") == _said("uk"), store.reads
+        _, markup = _keyboard(w, lang="pl")
+        marked = app.MESSAGES["uk"]["interface_current"].format(lang=app.MESSAGES["uk"]["lang_name"])
+        assert [(label, data) for label, data in _buttons(markup) if label == marked] == [(marked, "uilang:uk")]
+        w.restart()
+        store.reads, store.fail = 0, 2
+        _arrive(w, lang="pl")
+        assert store.reads == 2, "asked a third time"
+
+
+class _Clock:
+    """app's `time`, with a monotonic() that only the test moves. The real module
+    is left alone: asyncio reads it."""
+    now = 1000.0
+
+    def monotonic(self):
+        return self.now
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+
+class _Quiet:
+    """A logger that keeps the warnings and says nothing."""
+
+    def __init__(self):
+        self.warnings = []
+
+    def warning(self, message):
+        self.warnings.append(message)
+
+    def __getattr__(self, name):
+        return lambda *a, **k: None
+
+
+def _arrive_with_a_read_of(seconds, answered=True):
+    """(reads made, warnings) for one update whose read takes that long."""
+    clock, log = _Clock(), _Quiet()
+
+    class _Slow(_Deaf):
+        def get_user_quick(self, user_id):
+            clock.now += seconds
+            return self.get_user(user_id)
+
+    w = _World()
+    w.new["time"], w.new["logger"] = clock, log
+    with w:
+        store = app.user_store = _Slow()
+        store.deaf = not answered
+        _arrive(w)
+        return store.reads, [m for m in log.warnings if "read ahead of the handlers" in m]
+
+
+def test_a_slow_read_ahead_of_the_handlers_is_written_down():
+    # Every handler waits for this read, and the person sees the same pause
+    # whether the storage or Telegram is slow: only this line tells them apart.
+    assert _arrive_with_a_read_of(2.5) == (1, ["The read ahead of the handlers took 2.5 s"])
+    assert _arrive_with_a_read_of(0.2) == (1, [])
+
+
+def test_a_read_that_was_slow_to_fail_is_not_repeated():
+    assert _arrive_with_a_read_of(2.5, answered=False)[0] == 1
+    reads, said = _arrive_with_a_read_of(0.6, answered=False)
+    assert reads == 2 and said == ["The read ahead of the handlers took 1.2 s"], (reads, said)
 
 
 # --- menus: order, groups, start-up ---------------------------------------------
@@ -598,6 +863,21 @@ def test_one_menu_at_a_time_per_person_and_the_new_choice_lands_last():
             gate.set()
             await choice
             assert landed == [app.MESSAGES[c]["cmd_start"] for c in ("es", "uk")], landed
+
+        asyncio.run(go())
+
+
+def test_a_finished_menu_task_is_not_kept():
+    with _World() as w:
+        _choose(w, "es")
+        app.user_store.set_menu_sig(PERSON, "last-release")
+
+        async def go():
+            await app._before_update(_Update(w.bot, PERSON), _Context(w.bot))
+            assert PERSON in app._menu_tasks, "no heal was started"
+            for _ in range(5):
+                await asyncio.sleep(0)
+            assert app._menu_tasks == {}, app._menu_tasks
 
         asyncio.run(go())
 
@@ -664,32 +944,6 @@ def test_an_update_without_a_user_touches_nothing():
         update.effective_user = None
         _arrive(w, update=update)
         assert store.reads == 0 and errors == [] and app._ui_langs == {}, errors
-
-
-def test_a_slow_read_ahead_of_the_handlers_is_written_down():
-    # Every handler waits for this read, and the person sees the same pause
-    # whether the storage or Telegram is slow: only this line tells them apart.
-    said = []
-
-    class _Log:
-        def warning(self, message):
-            said.append(message)
-
-        def __getattr__(self, name):
-            return lambda *a, **k: None
-
-    w = _World()
-    w.new["logger"] = _Log()
-    w.new["SLOW_READ_SECONDS"] = 0          # every read counts as slow
-    with w:
-        _arrive(w)
-        assert [m for m in said if "read ahead of the handlers took" in m], said
-    said.clear()
-    w = _World()
-    w.new["logger"] = _Log()
-    with w:
-        _arrive(w)                          # a read from memory is not slow
-        assert said == [], said
 
 
 if __name__ == "__main__":

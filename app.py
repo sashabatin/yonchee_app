@@ -728,7 +728,7 @@ def _stored_ui_lang(row: dict, fallback: str) -> str:
 def _tg_code(language_code) -> str:
     """The two letters of a Telegram language_code, or "" when it names none."""
     code = _two_letters(language_code)
-    return code if code.isalpha() else ""
+    return code if len(code) == 2 and code.isalpha() else ""
 
 
 # What is known of each person: (explicit choice or "", last known Telegram
@@ -870,6 +870,11 @@ def _note_ui_lang(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     tg = _tg_code(user.language_code)
     started = time.monotonic()
     row = user_store.get_user_quick(user.id) or {}
+    if not user_store.last_read_ok and time.monotonic() - started < RETRY_READ_UNDER_SECONDS:
+        # One 500 or 503 is final for a read, and a fresh container remembers
+        # nothing: the person would hear Telegram's language over their choice.
+        # A read that was slow to fail is not made again: everything waits.
+        row = user_store.get_user_quick(user.id) or {}
     took = time.monotonic() - started
     if took >= SLOW_READ_SECONDS:
         # Every handler waited for this. The person sees the same pause when
@@ -1175,25 +1180,32 @@ class _MemoryStore:
         return list(reversed(self._fb))[:limit]
 
 
-# The limits of the read that runs ahead of every handler, on the event-loop
-# thread (get_user_quick). Measured with azure-data-tables 12.5.0 and azure-core
-# 1.41.0 against a storage that accepts the connection and does not answer: by
-# default 4 attempts with (300, 300) s timeouts, about 1205 s, during which the
-# bot does nothing at all; with these, 2 attempts and 10 s at worst. Three things
-# that look like a limit and are not: get_entity(timeout=5) does nothing;
-# options given to get_table_client(...) are ignored; options on
+# The limits of the calls that must not hold the bot: the read ahead of every
+# handler and the writes of the language and the menu (get_user_quick,
+# _upsert_quick). They all run on the event-loop thread. Measured with
+# azure-data-tables 12.5.0 and azure-core 1.41.0 against a storage that accepts
+# the connection and does not answer: by default a read makes 4 attempts with
+# (300, 300) s timeouts, about 1205 s, during which the bot does nothing at all,
+# and a write makes one of 300 s. With these a read makes 2 attempts and a write
+# one. A storage that accepts the connection at once costs a read 10 s at worst;
+# one attempt may also spend almost 3 s connecting and then 5 s waiting, so the
+# very worst is about 16 s for a read and 8 s for a write. Three things that
+# look like a limit and are not: get_entity(timeout=5) does nothing; options
+# given to get_table_client(...) are ignored; options on
 # from_connection_string(...) would also hit create_table_if_not_exists, and one
 # slow answer at a cold start would leave the process on the in-memory store.
-# Only for these reads: a write the client gave up on can still land after the
-# read-back said "not there", and a bonus would then be given twice.
+# Not for a write that gives or takes a bonus: a write the client gave up on can
+# still land after the read-back said "not there", and the bonus would then be
+# given twice.
 # An answer with an error status is not tried again: a 429 or 503 may name its
 # own waiting time (Retry-After), and the retry would sleep for as long as the
 # server says, on the thread that everything waits for.
-QUICK_READ_LIMITS = {
+QUICK_CALL_LIMITS = {
     "connection_timeout": 3, "read_timeout": 5,
     "retry_total": 1, "retry_connect": 1, "retry_read": 1, "retry_status": 0,
 }
 SLOW_READ_SECONDS = 1.0     # such a read is written to the log (_note_ui_lang)
+RETRY_READ_UNDER_SECONDS = 1.0  # a read that failed faster than this is made once more
 
 
 class _TableStore:
@@ -1215,8 +1227,8 @@ class _TableStore:
 
     def get_user_quick(self, user_id):
         """get_user for the reads that everything else waits behind; it gives up
-        early (QUICK_READ_LIMITS), and last_read_ok says so."""
-        return self._read_user(user_id, **QUICK_READ_LIMITS)
+        early (QUICK_CALL_LIMITS), and last_read_ok says so."""
+        return self._read_user(user_id, **QUICK_CALL_LIMITS)
 
     def _read_user(self, user_id, **options):
         from azure.core.exceptions import ResourceNotFoundError
@@ -1243,21 +1255,29 @@ class _TableStore:
             return {}
 
     def _upsert(self, user_id, **fields):
+        self._write(user_id, fields)
+
+    def _upsert_quick(self, user_id, **fields):
+        """_upsert for the language and the menu, which give nobody a bonus: it
+        gives up early (QUICK_CALL_LIMITS)."""
+        self._write(user_id, fields, **QUICK_CALL_LIMITS)
+
+    def _write(self, user_id, fields, **options):
         entity = {"PartitionKey": STORE_PARTITION, "RowKey": str(user_id)}
         entity.update(fields)
         try:
-            self._client.upsert_entity(entity)  # default mode merges fields
+            self._client.upsert_entity(entity, **options)  # default mode merges fields
         except Exception as ex:
             logger.warning(f"user_store.upsert failed: {ex!r}")
 
     def set_ui_lang(self, user_id, code):
-        self._upsert(user_id, ui_lang=code or "")
+        self._upsert_quick(user_id, ui_lang=code or "")
 
     def set_tg_lang(self, user_id, code):
-        self._upsert(user_id, tg_lang=code or "")
+        self._upsert_quick(user_id, tg_lang=code or "")
 
     def set_menu_sig(self, user_id, sig):
-        self._upsert(user_id, menu_sig=sig or "")
+        self._upsert_quick(user_id, menu_sig=sig or "")
 
     def set_default_lang(self, user_id, locale2):
         self._upsert(user_id, default_lang=locale2 or "")
@@ -2460,7 +2480,7 @@ def _request_sent_text(ui_lang: str, auto: bool) -> str:
     return t_lang(ui_lang, "support_payment_pending")
 
 
-async def _settle_due_request(bot, user_id: int, ui_lang: str) -> bool:
+async def _settle_due_request(bot, user_id: int, ui_lang: str, *, stored_lang: bool = False) -> bool:
     """Approve the person's waiting request if it approves itself and its
     minutes have passed. True when the bonus was given now.
 
@@ -2469,6 +2489,10 @@ async def _settle_due_request(bot, user_id: int, ui_lang: str) -> bool:
     back: a refused page, /limits, one more tap on the button. The text they got
     says "send your page again", and that is true on both paths.
 
+    A handler passes the language of the person's update, so that the bonus line
+    and the rest of the answer match. The timer has no update and sets
+    stored_lang: the person's row then knows better than what it kept.
+
     From the first line to the end of the bookkeeping nothing is awaited, so the
     timer and a handler cannot both give the bonus."""
     if not AUTO_APPROVE_MINUTES:
@@ -2476,7 +2500,8 @@ async def _settle_due_request(bot, user_id: int, ui_lang: str) -> bool:
     row = user_store.get_user(user_id) or {}
     if not user_store.last_read_ok:
         return False                                    # unknown is not "due"
-    ui_lang = _stored_ui_lang(row, ui_lang)
+    if stored_lang:
+        ui_lang = _stored_ui_lang(row, ui_lang)
     waiting = _stored_request(row)
     if not waiting or not waiting["auto"] or _now_ts() - waiting["at"] < AUTO_APPROVE_MINUTES * 60:
         return False
@@ -2548,7 +2573,7 @@ def _start_auto_approval(bot, user_id: int, ui_lang: str) -> None:
     async def later():
         try:
             await asyncio.sleep(AUTO_APPROVE_MINUTES * 60 + 1)
-            await _settle_due_request(bot, user_id, ui_lang)
+            await _settle_due_request(bot, user_id, ui_lang, stored_lang=True)
         except Exception as ex:
             logger.error(f"The automatic approval failed: {ex!r}")
 
@@ -3524,7 +3549,7 @@ async def on_interface_callback(update: Update, context: ContextTypes.DEFAULT_TY
 
     # The store logs a failed write and goes on: confirm only what reads back.
     user_store.set_ui_lang(user.id, wanted)
-    row = user_store.get_user(user.id) or {}
+    row = user_store.get_user_quick(user.id) or {}
     if not user_store.last_read_ok or str(row.get("ui_lang") or "") != wanted:
         logger.warning("The choice of the interface language was not saved.")
         await say(t_lang(had, "generic_error"))

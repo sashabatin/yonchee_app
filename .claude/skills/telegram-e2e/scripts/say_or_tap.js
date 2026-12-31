@@ -100,8 +100,8 @@ async (page) => {
   }
   const out = {
     did: act.say || ('tap ' + act.tap),
-    // `first`: seconds until the bot's answer was seen (the page is looked at once a
-    // second). `sec`: until the last change; Telegram Web redraws a message after
+    // `first`: seconds until the bot's answer was seen (the page is looked at every
+    // 0.3 s, once a second while a voice message is awaited). `sec`: until the last change; Telegram Web redraws a message after
     // it arrived (emoji, the time), so `sec` says more than the bot took.
     first: firstAt,
     sec: Math.round((changedAt - t0) / 1000),
