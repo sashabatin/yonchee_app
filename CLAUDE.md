@@ -50,6 +50,7 @@ names of the test bots. Read it first.
 .venv/Scripts/python.exe qa/test_speech_tier.py
 .venv/Scripts/python.exe qa/test_redact.py
 .venv/Scripts/python.exe qa/test_limits.py           # the daily limit, the request for more, the 8 languages
+.venv/Scripts/python.exe qa/test_ui_lang.py          # the interface language: /interface, menus, what is stored
 python tools/prod_stats.py engine  --days 3          # Azure Read vs Claude, per day
 python tools/prod_stats.py latency --days 3          # processing time and waiting time
 python tools/prod_stats.py errors  --env dev
@@ -122,11 +123,37 @@ The tests are offline: they import `app.py` and replace every outside call.
 - **Russian and Ukrainian** share an alphabet. Letters decide (`_cyrillic_evidence`), and
   one stray fragment must not switch the voice.
 - **Handlers are async, the SDKs are not.** A blocking call inside a handler stalls the
-  bot and Telegram sends the update again. Use `asyncio.to_thread`.
+  bot and Telegram sends the update again. Use `asyncio.to_thread` (not for the store,
+  see below).
 - **Interface texts exist in 8 languages** (`MESSAGES`). A new key goes into each;
   `qa/test_limits.py` fails on a key that a language lacks. The message about the daily
-  limit lived only in English and Russian for half a year. Six texts of the first
-  screen are still English in six languages: the test lists them.
+  limit lived only in English and Russian for half a year, and six texts of the first
+  screen were English in six languages until 2026-12-31: an English sentence was read
+  by, for one, a Polish voice. `interface_hint` belongs to /start and /help and not to
+  `help`, which follows every page.
+- **The interface language is chosen or followed, and the two must not mix**
+  (`/interface`). `ui_lang` in the person's row holds only an explicit choice; the
+  language of their Telegram goes to `tg_lang` and is never written to `ui_lang`, or a
+  guess would turn into a choice. For the language, the row is read once per update
+  (`_before_update`, the one handler of group -1: a second one there would never run)
+  and `t()` uses what was found; the language_code of the update in hand wins over an
+  older one. A message that goes out without the person's update (the automatic
+  approval, the admin's answer) takes the language from the stored row
+  (`_stored_ui_lang`); the closure or the button is the fallback for a row with
+  neither field. A new command goes into
+  `_public_commands` and needs its `cmd_*` text in all languages.
+- **Calls to the store stay on the event-loop thread**, without `asyncio.to_thread`:
+  `last_read_ok` is one flag for everybody, and a read in another thread could flip it
+  between another caller's `get_user` and its check.
+- **The read ahead of every handler has its own short limit** (`get_user_quick`,
+  `QUICK_READ_LIMITS`): with the SDK's defaults a silent storage holds the whole bot
+  for about 20 minutes. The other reads and the writes keep the defaults: a write the
+  client gave up on can still land after the read-back said "not there", and a bonus
+  would be given twice. Changing that is the owner's decision.
+- **The command menus live at Telegram**, one per language and one per chat that needs
+  its own. Code from before `/interface` overwrites only the default menu and the
+  admins', so after going back past that release people still see `/interface` and get
+  silence; see "Going back" in the `deploy-check` skill.
 - **There is no payment.** A person at the daily limit gets a button that sends a
   request to the admin's chat with the bot (Approve gives +50 requests for 30 days).
   `/donate` and its packs are not advertised until a real way to pay exists.

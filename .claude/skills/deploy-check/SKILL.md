@@ -51,3 +51,10 @@ same tag from `prod-101` on, so going back to it means a new revision from that 
 (a change to prod: the owner agrees to the exact command first).
 Revisions from before 2026-12-30 point at the moving tags `:dev` and `:prod`, which are
 no longer pushed.
+
+Going back past the release that brought `/interface` leaves its menus behind: they live
+at Telegram, and older code overwrites only the default menu and the admins' chats. People
+would still see `/interface`, and an unknown command gets silence. The step is
+`delete_my_commands` for each of the 8 language codes (`en ru uk es de fr pl pt`); it
+changes the prod bot, so the owner agrees first. Chats of people who chose a language keep
+their own menu until it is deleted for that chat.

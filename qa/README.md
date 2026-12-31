@@ -181,7 +181,9 @@ python qa/analyze.py qa/results/run-YYYYMMDD-HHMMSS.json
   `tools/prod_stats.py`), `test_redact.py` (`tools/redact.py`: no token or key in
   what a tool prints into a chat), `test_limits.py` (what a person hears at the
   daily limit, the request for more and its approval, and that every interface
-  text exists in all 8 languages). Run each with `python qa/<name>.py`.
+  text exists in all 8 languages), `test_ui_lang.py` (the interface language:
+  `/interface`, what is stored, the command menus). Run each with
+  `python qa/<name>.py`.
 - `bench_engines.py`, `bench_score.py` — side-by-side comparison of OCR engines
   (see "Comparing OCR engines").
 - `generate_corpus.py` — synthetic multilingual corpus generator (Pillow).

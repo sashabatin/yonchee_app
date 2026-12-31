@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import os
 import tempfile
 import logging
@@ -18,7 +19,10 @@ try:
 except ImportError:
     AzureLogHandler = None
 
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardRemove
+from telegram import (
+    Update, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardRemove,
+    BotCommand, BotCommandScopeChat,
+)
 from telegram.error import BadRequest
 from telegram.ext import (
     ApplicationBuilder, CommandHandler, MessageHandler, CallbackQueryHandler,
@@ -129,10 +133,11 @@ if AzureLogHandler:
         logger.addHandler(_insights_handler)
 
 # --- Constants and clients ---
-# UI interface messages, keyed by 2-letter language code (from the Telegram client's
-# language_code). English ("en") is the fallback for any missing language or key.
-# NOTE: this is the *interface* language (auto-detected). The *content* language
-# (for OCR/TTS) is still chosen by the user via the 1/2/3 menu below.
+# UI interface messages, keyed by 2-letter language code. The person chooses it
+# with /interface, else it follows their Telegram client's language_code (see
+# resolve_ui_lang). English ("en") is the fallback for any missing language or key.
+# NOTE: this is the *interface* language. The *content* language (for OCR/TTS) is
+# detected per page, or pinned with /language.
 MESSAGES = {
     "en": {
         "welcome": "👋 Welcome to Yonchee Text2Speech bot!",
@@ -188,6 +193,23 @@ MESSAGES = {
         "onboarding_listen_button": "🔊 Listen to mission",
         "onboarding_started": "Great. Send a photo or PDF, and I'll turn the text into a voice message.",
         "mission_audio_error": "I couldn't generate mission audio right now. Please try again in a bit.",
+        # The interface language (/interface). `lang_name` is the language's own name
+        # on its button; the buttons carry no flag, because a screen reader says
+        # "flag of ..." before the name. `interface_hint` is said by /start and /help
+        # only: `help` follows every page, and a listener would hear it each time.
+        "lang_name": "English",
+        "interface_menu": "🌐 Choose the language of my messages and buttons. The language I read documents in is set separately: /language.",
+        "interface_hint": "🌐 The language of my messages and buttons: /interface.",
+        "interface_auto_button": "Automatic, as in Telegram",
+        "interface_current": "{lang} — current",
+        "interface_set": "✅ Interface language: {lang}.",
+        "interface_auto_set": "✅ The interface follows the language of your Telegram again. Now: {lang}.",
+        "cmd_start": "Start / how it works",
+        "cmd_help": "How to use the bot",
+        "cmd_limits": "Show today's free and bonus limits",
+        "cmd_language": "Set audio language (or auto-detect)",
+        "cmd_interface": "Interface language",
+        "cmd_feedback": "Send feedback / report an issue",
     },
     "ru": {
         "welcome": "👋 Добро пожаловать в бот Yonchee Text2Speech!",
@@ -245,6 +267,19 @@ MESSAGES = {
         "onboarding_listen_button": "🔊 Прослушать миссию",
         "onboarding_started": "Отлично. Отправьте фото или PDF, и я превращу текст в голосовое сообщение.",
         "mission_audio_error": "Сейчас не удалось сгенерировать аудио миссии. Попробуйте чуть позже.",
+        "lang_name": "Русский",
+        "interface_menu": "🌐 Выберите язык моих сообщений и кнопок. Язык, на котором я читаю документы, задаётся отдельно: /language.",
+        "interface_hint": "🌐 Язык моих сообщений и кнопок: /interface.",
+        "interface_auto_button": "Автоматически, как в Telegram",
+        "interface_current": "{lang} — сейчас",
+        "interface_set": "✅ Язык интерфейса: {lang}.",
+        "interface_auto_set": "✅ Интерфейс снова следует языку вашего Telegram. Сейчас: {lang}.",
+        "cmd_start": "Начало / как это работает",
+        "cmd_help": "Как пользоваться ботом",
+        "cmd_limits": "Бесплатные и бонусные запросы на сегодня",
+        "cmd_language": "Язык озвучки (или автоопределение)",
+        "cmd_interface": "Язык интерфейса",
+        "cmd_feedback": "Оставить отзыв / сообщить о проблеме",
     },
     "uk": {
         "welcome": "👋 Ласкаво просимо до бота Yonchee Text2Speech!",
@@ -294,6 +329,27 @@ MESSAGES = {
         "limit_not_enough": "⚠️ Цьому файлу потрібно запитів: {cost}, а на сьогодні залишилося: {left}. Фото однієї сторінки займає один запит.",
         "limit_more_hint": "Потрібно більше вже сьогодні? Натисніть кнопку нижче. Запит піде авторові бота, платити нічого не потрібно.",
         "limit_more_button": "➕ Попросити ще запити",
+        "mission_intro": "☕ Фінансування доступності\n\nYonchee створено, щоб допомагати людям, яким складно читати. Назва пов'язана з Іваном (Yonchee): у юності в нього значно погіршився зір, і це стало відправною точкою ідеї продукту.",
+        # Audio-only, like the Russian one: Latin tokens are spelled the way the
+        # Ukrainian voice should say them.
+        "mission_short_audio": "Йончі допомагає людям, яким складно читати: перетворює фото та пі-ді-еф на голосові повідомлення просто в Телеграмі.",
+        "onboarding_start_button": "🚀 Почати",
+        "onboarding_listen_button": "🔊 Прослухати місію",
+        "onboarding_started": "Чудово. Надішліть фото або PDF, і я перетворю текст на голосове повідомлення.",
+        "mission_audio_error": "Зараз не вдалося згенерувати аудіо місії. Спробуйте трохи пізніше.",
+        "lang_name": "Українська",
+        "interface_menu": "🌐 Оберіть мову моїх повідомлень і кнопок. Мова, якою я читаю документи, задається окремо: /language.",
+        "interface_hint": "🌐 Мова моїх повідомлень і кнопок: /interface.",
+        "interface_auto_button": "Автоматично, як у Telegram",
+        "interface_current": "{lang} — зараз",
+        "interface_set": "✅ Мова інтерфейсу: {lang}.",
+        "interface_auto_set": "✅ Інтерфейс знову відповідає мові вашого Telegram. Зараз: {lang}.",
+        "cmd_start": "Початок / як це працює",
+        "cmd_help": "Як користуватися ботом",
+        "cmd_limits": "Безкоштовні та бонусні запити на сьогодні",
+        "cmd_language": "Мова озвучення (або автовизначення)",
+        "cmd_interface": "Мова інтерфейсу",
+        "cmd_feedback": "Залишити відгук / повідомити про проблему",
     },
     "es": {
         "welcome": "👋 ¡Bienvenido al bot Yonchee Text2Speech!",
@@ -343,6 +399,26 @@ MESSAGES = {
         "limit_not_enough": "⚠️ Este archivo necesita {cost} solicitudes. Disponibles hoy: {left}. Una foto de una página gasta una solicitud.",
         "limit_more_hint": "¿Necesitas más hoy? Toca el botón de abajo. La solicitud llega al autor del bot; no hay que pagar nada.",
         "limit_more_button": "➕ Pedir más solicitudes",
+        "mission_intro": "☕ Financiar la accesibilidad\n\nYonchee se creó para ayudar a las personas a las que les cuesta leer. El nombre está ligado a Iván (Yonchee): en su juventud su vista empeoró mucho, y ese fue el punto de partida de la idea de este producto.",
+        # Audio-only: the brand is spelled the way the Spanish voice should say it.
+        "mission_short_audio": "Yonchi ayuda a las personas a las que les cuesta leer: convierte fotos y archivos PDF en mensajes de voz dentro de Telegram.",
+        "onboarding_start_button": "🚀 Empezar",
+        "onboarding_listen_button": "🔊 Escuchar la misión",
+        "onboarding_started": "Genial. Envía una foto o un PDF y convertiré el texto en un mensaje de voz.",
+        "mission_audio_error": "Ahora mismo no he podido generar el audio de la misión. Inténtalo de nuevo en un rato.",
+        "lang_name": "Español",
+        "interface_menu": "🌐 Elige el idioma de mis mensajes y botones. El idioma en el que leo los documentos se elige aparte: /language.",
+        "interface_hint": "🌐 El idioma de mis mensajes y botones: /interface.",
+        "interface_auto_button": "Automático, como en Telegram",
+        "interface_current": "{lang} — actual",
+        "interface_set": "✅ Idioma de la interfaz: {lang}.",
+        "interface_auto_set": "✅ La interfaz vuelve a seguir el idioma de tu Telegram. Ahora: {lang}.",
+        "cmd_start": "Inicio / cómo funciona",
+        "cmd_help": "Cómo usar el bot",
+        "cmd_limits": "Solicitudes gratis y de bono de hoy",
+        "cmd_language": "Idioma del audio (o detección automática)",
+        "cmd_interface": "Idioma de la interfaz",
+        "cmd_feedback": "Enviar un comentario / informar de un problema",
     },
     "de": {
         "welcome": "👋 Willkommen beim Yonchee Text2Speech-Bot!",
@@ -392,6 +468,26 @@ MESSAGES = {
         "limit_not_enough": "⚠️ Diese Datei braucht {cost} Anfragen. Heute noch verfügbar: {left}. Ein Foto einer Seite braucht eine Anfrage.",
         "limit_more_hint": "Brauchst du heute noch mehr? Tippe auf die Schaltfläche unten. Die Anfrage geht an den Autor des Bots; du musst nichts bezahlen.",
         "limit_more_button": "➕ Um mehr Anfragen bitten",
+        "mission_intro": "☕ Barrierefreiheit finanzieren\n\nYonchee wurde entwickelt, um Menschen zu helfen, denen das Lesen schwerfällt. Der Name geht auf Ivan (Yonchee) zurück: In seiner Jugend verschlechterte sich sein Sehvermögen stark, und das war der Ausgangspunkt für die Idee zu diesem Produkt.",
+        # Audio-only: the brand is spelled the way the German voice should say it.
+        "mission_short_audio": "Jontschi hilft Menschen, denen das Lesen schwerfällt: Der Bot macht aus Fotos und PDF-Dateien Sprachnachrichten direkt in Telegram.",
+        "onboarding_start_button": "🚀 Loslegen",
+        "onboarding_listen_button": "🔊 Mission anhören",
+        "onboarding_started": "Super. Sende ein Foto oder eine PDF-Datei, und ich mache aus dem Text eine Sprachnachricht.",
+        "mission_audio_error": "Das Audio zur Mission konnte gerade nicht erzeugt werden. Versuch es bitte gleich noch einmal.",
+        "lang_name": "Deutsch",
+        "interface_menu": "🌐 Wähle die Sprache meiner Nachrichten und Schaltflächen. Die Sprache, in der ich Dokumente vorlese, stellst du getrennt ein: /language.",
+        "interface_hint": "🌐 Die Sprache meiner Nachrichten und Schaltflächen: /interface.",
+        "interface_auto_button": "Automatisch, wie in Telegram",
+        "interface_current": "{lang} — aktuell",
+        "interface_set": "✅ Sprache der Oberfläche: {lang}.",
+        "interface_auto_set": "✅ Die Oberfläche folgt wieder der Sprache deines Telegram. Jetzt: {lang}.",
+        "cmd_start": "Start / so funktioniert es",
+        "cmd_help": "So benutzt du den Bot",
+        "cmd_limits": "Kostenlose und Bonus-Anfragen für heute",
+        "cmd_language": "Audiosprache (oder automatisch erkennen)",
+        "cmd_interface": "Sprache der Oberfläche",
+        "cmd_feedback": "Feedback senden / Problem melden",
     },
     "fr": {
         "welcome": "👋 Bienvenue sur le bot Yonchee Text2Speech !",
@@ -441,6 +537,26 @@ MESSAGES = {
         "limit_not_enough": "⚠️ Ce fichier demande {cost} requêtes. Disponibles aujourd'hui : {left}. La photo d'une page compte pour une requête.",
         "limit_more_hint": "Besoin de plus aujourd'hui ? Appuie sur le bouton ci-dessous. La demande est envoyée à l'auteur du bot ; il n'y a rien à payer.",
         "limit_more_button": "➕ Demander plus de requêtes",
+        "mission_intro": "☕ Financer l'accessibilité\n\nYonchee a été créé pour aider les personnes qui ont du mal à lire. Le nom est lié à Ivan (Yonchee) : dans sa jeunesse, sa vue s'est fortement dégradée, et c'est de là qu'est née l'idée de ce produit.",
+        # Audio-only: the brand is spelled the way the French voice should say it.
+        "mission_short_audio": "Yontchi aide les personnes qui ont du mal à lire : il transforme les photos et les fichiers PDF en messages vocaux, directement dans Telegram.",
+        "onboarding_start_button": "🚀 Commencer",
+        "onboarding_listen_button": "🔊 Écouter la mission",
+        "onboarding_started": "Parfait. Envoie une photo ou un PDF, et je transformerai le texte en message vocal.",
+        "mission_audio_error": "Je n'ai pas pu générer l'audio de la mission pour le moment. Réessaie un peu plus tard.",
+        "lang_name": "Français",
+        "interface_menu": "🌐 Choisis la langue de mes messages et de mes boutons. La langue dans laquelle je lis les documents se règle à part : /language.",
+        "interface_hint": "🌐 La langue de mes messages et de mes boutons : /interface.",
+        "interface_auto_button": "Automatique, comme dans Telegram",
+        "interface_current": "{lang} — actuellement",
+        "interface_set": "✅ Langue de l'interface : {lang}.",
+        "interface_auto_set": "✅ L'interface suit de nouveau la langue de ton Telegram. Maintenant : {lang}.",
+        "cmd_start": "Démarrer / comment ça marche",
+        "cmd_help": "Comment utiliser le bot",
+        "cmd_limits": "Requêtes gratuites et bonus du jour",
+        "cmd_language": "Langue de l'audio (ou détection automatique)",
+        "cmd_interface": "Langue de l'interface",
+        "cmd_feedback": "Envoyer un retour / signaler un problème",
     },
     "pl": {
         "welcome": "👋 Witaj w bocie Yonchee Text2Speech!",
@@ -490,6 +606,26 @@ MESSAGES = {
         "limit_not_enough": "⚠️ Ten plik wymaga zapytań: {cost}. Dostępne dziś: {left}. Zdjęcie jednej strony to jedno zapytanie.",
         "limit_more_hint": "Potrzebujesz więcej już dziś? Naciśnij przycisk poniżej. Prośba trafi do autora bota; nic nie trzeba płacić.",
         "limit_more_button": "➕ Poproś o więcej zapytań",
+        "mission_intro": "☕ Finansowanie dostępności\n\nYonchee powstał, aby pomagać osobom, którym trudno jest czytać. Nazwa wiąże się z Iwanem (Yonchee): w młodości jego wzrok znacznie się pogorszył i to stało się punktem wyjścia dla pomysłu na ten produkt.",
+        # Audio-only: the brand is spelled the way the Polish voice should say it.
+        "mission_short_audio": "Jonczi pomaga osobom, którym trudno jest czytać: zamienia zdjęcia i pliki PDF w wiadomości głosowe bezpośrednio w Telegramie.",
+        "onboarding_start_button": "🚀 Zacznij",
+        "onboarding_listen_button": "🔊 Posłuchaj o misji",
+        "onboarding_started": "Świetnie. Wyślij zdjęcie lub plik PDF, a zamienię tekst w wiadomość głosową.",
+        "mission_audio_error": "Nie udało się teraz wygenerować nagrania o misji. Spróbuj ponownie za chwilę.",
+        "lang_name": "Polski",
+        "interface_menu": "🌐 Wybierz język moich wiadomości i przycisków. Język, w którym czytam dokumenty, ustawia się osobno: /language.",
+        "interface_hint": "🌐 Język moich wiadomości i przycisków: /interface.",
+        "interface_auto_button": "Automatycznie, jak w Telegramie",
+        "interface_current": "{lang} — obecnie",
+        "interface_set": "✅ Język interfejsu: {lang}.",
+        "interface_auto_set": "✅ Interfejs znów podąża za językiem twojego Telegrama. Teraz: {lang}.",
+        "cmd_start": "Start / jak to działa",
+        "cmd_help": "Jak korzystać z bota",
+        "cmd_limits": "Darmowe i bonusowe zapytania na dziś",
+        "cmd_language": "Język audio (lub wykrywanie automatyczne)",
+        "cmd_interface": "Język interfejsu",
+        "cmd_feedback": "Wyślij opinię / zgłoś problem",
     },
     "pt": {
         "welcome": "👋 Bem-vindo ao bot Yonchee Text2Speech!",
@@ -539,17 +675,87 @@ MESSAGES = {
         "limit_not_enough": "⚠️ Este arquivo precisa de {cost} pedidos. Disponíveis hoje: {left}. A foto de uma página gasta um pedido.",
         "limit_more_hint": "Precisa de mais ainda hoje? Toque no botão abaixo. O pedido vai para o autor do bot; não é preciso pagar nada.",
         "limit_more_button": "➕ Solicitar mais pedidos",
+        "mission_intro": "☕ Financiar a acessibilidade\n\nO Yonchee foi criado para ajudar pessoas que têm dificuldade para ler. O nome está ligado a Ivan (Yonchee): na juventude, a visão dele piorou muito, e esse foi o ponto de partida para a ideia deste produto.",
+        # Audio-only: the brand is spelled the way the Portuguese voice should say it.
+        "mission_short_audio": "Iontchi ajuda pessoas que têm dificuldade para ler: transforma fotos e arquivos PDF em mensagens de voz dentro do Telegram.",
+        "onboarding_start_button": "🚀 Começar",
+        "onboarding_listen_button": "🔊 Ouvir a missão",
+        "onboarding_started": "Ótimo. Envie uma foto ou um PDF, e eu transformo o texto em mensagem de voz.",
+        "mission_audio_error": "Não consegui gerar o áudio da missão agora. Tente de novo daqui a pouco.",
+        "lang_name": "Português",
+        "interface_menu": "🌐 Escolha o idioma das minhas mensagens e botões. O idioma em que leio os documentos é definido à parte: /language.",
+        "interface_hint": "🌐 O idioma das minhas mensagens e botões: /interface.",
+        "interface_auto_button": "Automático, como no Telegram",
+        "interface_current": "{lang} — atual",
+        "interface_set": "✅ Idioma da interface: {lang}.",
+        "interface_auto_set": "✅ A interface volta a seguir o idioma do seu Telegram. Agora: {lang}.",
+        "cmd_start": "Início / como funciona",
+        "cmd_help": "Como usar o bot",
+        "cmd_limits": "Pedidos grátis e de bônus de hoje",
+        "cmd_language": "Idioma do áudio (ou detecção automática)",
+        "cmd_interface": "Idioma da interface",
+        "cmd_feedback": "Enviar comentário / relatar um problema",
     },
 }
 DEFAULT_UI_LANG = "en"
 
 
+def _two_letters(code) -> str:
+    return str(code or "")[:2].lower()
+
+
+def _pick_ui_lang(saved, tg) -> str:
+    """The language the person chose, then the one of their Telegram, then
+    English. A code with no texts falls through to the next."""
+    for code in (saved, tg):
+        code = _two_letters(code)
+        if code in MESSAGES:
+            return code
+    return DEFAULT_UI_LANG
+
+
+def _stored_ui_lang(row: dict, fallback: str) -> str:
+    """The language for a message that goes out without an update from the
+    person it goes to (the timer, the admin's Approve). Their row knows better
+    than what the closure or the button carried: they may have chosen another
+    language since. An empty row, which a failed read also is, says nothing."""
+    saved, tg = row.get("ui_lang"), row.get("tg_lang")
+    if saved or tg:
+        return _pick_ui_lang(saved, tg)
+    return _pick_ui_lang(None, fallback)
+
+
+def _tg_code(language_code) -> str:
+    """The two letters of a Telegram language_code, or "" when it names none."""
+    code = _two_letters(language_code)
+    return code if code.isalpha() else ""
+
+
+# What is known of each person: (explicit choice or "", last known Telegram
+# language or ""). Not the resolved language: the update in hand may say another
+# one, and it wins over what was seen before. t() is synchronous and called all
+# over the handlers, so the store is read for the language once per update
+# (_note_ui_lang) and not in every call.
+_ui_langs = {}
+_UI_LANGS_MAX = 4096
+
+
+def _remember_ui_lang(user_id, chosen: str, tg: str) -> None:
+    _ui_langs.pop(user_id, None)        # an active person moves to the young end
+    while len(_ui_langs) >= _UI_LANGS_MAX:
+        _ui_langs.pop(next(iter(_ui_langs)))
+    _ui_langs[user_id] = (chosen, tg)
+
+
 def resolve_ui_lang(update: Update) -> str:
-    """Pick the interface language from the Telegram client's language_code,
-    falling back to English for unknown/unset values."""
+    """The interface language of the person behind this update: their choice,
+    else the language_code of this update, else the last one known for them,
+    else English."""
     user = update.effective_user
-    code = (user.language_code or "")[:2].lower() if user else ""
-    return code if code in MESSAGES else DEFAULT_UI_LANG
+    if not user:
+        return DEFAULT_UI_LANG
+    chosen, known_tg = _ui_langs.get(user.id, ("", ""))
+    return _pick_ui_lang(chosen, _tg_code(user.language_code) or known_tg)
 
 
 def t(update: Update, key: str, **kwargs) -> str:
@@ -654,6 +860,40 @@ async def _dedupe_update(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         _seen_update_set.discard(_seen_update_ids[0])  # evicted by the append below
     _seen_update_ids.append(upd_id)
     _seen_update_set.add(upd_id)
+
+
+def _note_ui_lang(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Find out, once per update, which language this person's interface is in."""
+    user = update.effective_user
+    if user is None:
+        return
+    tg = _tg_code(user.language_code)
+    row = user_store.get_user_quick(user.id) or {}
+    if not user_store.last_read_ok:
+        # Unknown is not "nothing chosen": what this process learned earlier
+        # stays, and nothing is written on an answer that did not come.
+        return
+    chosen = str(row.get("ui_lang") or "")
+    if chosen not in MESSAGES:
+        chosen = ""
+    _remember_ui_lang(user.id, chosen, tg or str(row.get("tg_lang") or ""))
+    # Only on a change: this runs on every update. A guessed language goes here
+    # and never into ui_lang, or it would turn into a choice nobody made.
+    if tg and tg != str(row.get("tg_lang") or ""):
+        user_store.set_tg_lang(user.id, tg)
+    _heal_chat_menu(update, context, resolve_ui_lang(update), chosen, str(row.get("menu_sig") or ""))
+
+
+async def _before_update(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Everything that runs ahead of the handlers. One function, because
+    python-telegram-bot lets only one handler of a group take an update: a
+    second TypeHandler in group -1 would never run."""
+    await _dedupe_update(update, context)   # first: a duplicate does not touch the store
+    try:
+        _note_ui_lang(update, context)
+    except Exception as ex:
+        # The language is worth less than the page the person is waiting for.
+        logger.error(f"The interface language could not be noted: {ex!r}")
 
 
 async def _answer_callback(query, *args, **kwargs) -> None:
@@ -862,6 +1102,9 @@ class _MemoryStore:
     def get_user(self, user_id):
         return dict(self._d.get(user_id, {}))
 
+    def get_user_quick(self, user_id):
+        return self.get_user(user_id)
+
     def set_quota_state(self, user_id, quota_day, daily_used, bonus_credits, bonus_until):
         u = self._d.setdefault(user_id, {})
         u["quota_day"] = quota_day or ""
@@ -888,6 +1131,15 @@ class _MemoryStore:
 
     def list_unlimited_users(self):
         return [str(uid) for uid, u in self._d.items() if str(u.get("unlimited") or "") == "1"]
+
+    def set_ui_lang(self, user_id, code):
+        self._d.setdefault(user_id, {})["ui_lang"] = code or ""
+
+    def set_tg_lang(self, user_id, code):
+        self._d.setdefault(user_id, {})["tg_lang"] = code or ""
+
+    def set_menu_sig(self, user_id, sig):
+        self._d.setdefault(user_id, {})["menu_sig"] = sig or ""
 
     def set_default_lang(self, user_id, locale2):
         u = self._d.setdefault(user_id, {})
@@ -917,6 +1169,26 @@ class _MemoryStore:
         return list(reversed(self._fb))[:limit]
 
 
+# The limits of the read that runs ahead of every handler, on the event-loop
+# thread (get_user_quick). Measured with azure-data-tables 12.5.0 and azure-core
+# 1.41.0 against a storage that accepts the connection and does not answer: by
+# default 4 attempts with (300, 300) s timeouts, about 1205 s, during which the
+# bot does nothing at all; with these, 2 attempts and 10 s at worst. Three things
+# that look like a limit and are not: get_entity(timeout=5) does nothing;
+# options given to get_table_client(...) are ignored; options on
+# from_connection_string(...) would also hit create_table_if_not_exists, and one
+# slow answer at a cold start would leave the process on the in-memory store.
+# Only for these reads: a write the client gave up on can still land after the
+# read-back said "not there", and a bonus would then be given twice.
+# An answer with an error status is not tried again: a 429 or 503 may name its
+# own waiting time (Retry-After), and the retry would sleep for as long as the
+# server says, on the thread that everything waits for.
+QUICK_READ_LIMITS = {
+    "connection_timeout": 3, "read_timeout": 5,
+    "retry_total": 1, "retry_connect": 1, "retry_read": 1, "retry_status": 0,
+}
+
+
 class _TableStore:
     """Users in one table (PartitionKey=env, RowKey=user_id); feedback in another."""
     def __init__(self, connection_string):
@@ -932,10 +1204,18 @@ class _TableStore:
     last_read_ok = True
 
     def get_user(self, user_id):
+        return self._read_user(user_id)
+
+    def get_user_quick(self, user_id):
+        """get_user for the reads that everything else waits behind; it gives up
+        early (QUICK_READ_LIMITS), and last_read_ok says so."""
+        return self._read_user(user_id, **QUICK_READ_LIMITS)
+
+    def _read_user(self, user_id, **options):
         from azure.core.exceptions import ResourceNotFoundError
         self.last_read_ok = True
         try:
-            e = self._client.get_entity(STORE_PARTITION, str(user_id))
+            e = self._client.get_entity(STORE_PARTITION, str(user_id), **options)
             return {"default_lang": e.get("default_lang") or "", "recent": e.get("recent") or "",
                     "awaiting_fb": e.get("awaiting_fb") or 0,
                     "quota_day": e.get("quota_day") or "",
@@ -945,7 +1225,9 @@ class _TableStore:
                     "unlimited": e.get("unlimited") or "",
                     "req_pack": e.get("req_pack") or "", "req_at": e.get("req_at") or "0",
                     "req_auto": e.get("req_auto") or "", "req_msgs": e.get("req_msgs") or "",
-                    "auto_at": e.get("auto_at") or "0"}
+                    "auto_at": e.get("auto_at") or "0",
+                    "ui_lang": e.get("ui_lang") or "", "tg_lang": e.get("tg_lang") or "",
+                    "menu_sig": e.get("menu_sig") or ""}
         except ResourceNotFoundError:
             return {}
         except Exception as ex:
@@ -960,6 +1242,15 @@ class _TableStore:
             self._client.upsert_entity(entity)  # default mode merges fields
         except Exception as ex:
             logger.warning(f"user_store.upsert failed: {ex!r}")
+
+    def set_ui_lang(self, user_id, code):
+        self._upsert(user_id, ui_lang=code or "")
+
+    def set_tg_lang(self, user_id, code):
+        self._upsert(user_id, tg_lang=code or "")
+
+    def set_menu_sig(self, user_id, sig):
+        self._upsert(user_id, menu_sig=sig or "")
 
     def set_default_lang(self, user_id, locale2):
         self._upsert(user_id, default_lang=locale2 or "")
@@ -2178,6 +2469,7 @@ async def _settle_due_request(bot, user_id: int, ui_lang: str) -> bool:
     row = user_store.get_user(user_id) or {}
     if not user_store.last_read_ok:
         return False                                    # unknown is not "due"
+    ui_lang = _stored_ui_lang(row, ui_lang)
     waiting = _stored_request(row)
     if not waiting or not waiting["auto"] or _now_ts() - waiting["at"] < AUTO_APPROVE_MINUTES * 60:
         return False
@@ -2317,7 +2609,10 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     logger.info(f"User {user_id} requested help")
     # ReplyKeyboardRemove clears the legacy 1/2/3 language reply-keyboard left over
     # from an older version (current UI uses inline buttons). No-op for new users.
-    await update.message.reply_text(t(update, "help"), reply_markup=ReplyKeyboardRemove())
+    # The hint about /interface is here and in /start only: "help" also follows
+    # every page, and it would be read aloud each time.
+    await update.message.reply_text(f"{t(update, 'help')}\n\n{t(update, 'interface_hint')}",
+                                    reply_markup=ReplyKeyboardRemove())
 
 
 async def limits_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -2357,7 +2652,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     log_growth_event(user_id, event_type="onboarding_start", source=start_source or None)
     await update.message.reply_text(
         f"{t(update, 'welcome')}\n\n{t(update, 'mission_intro')}\n\n"
-        f"{t(update, 'start_free_quota', free_total=FREE_DAILY_LIMIT)}\n\n{t(update, 'lang_hint')}",
+        f"{t(update, 'start_free_quota', free_total=FREE_DAILY_LIMIT)}\n\n{t(update, 'lang_hint')}"
+        f"\n\n{t(update, 'interface_hint')}",
         reply_markup=build_onboarding_keyboard(update),
     )
 
@@ -3177,6 +3473,161 @@ async def on_setlang_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         )
 
 
+# --- The interface language: /interface and the command menus ------------------
+
+def build_interface_keyboard(update: Update) -> InlineKeyboardMarkup:
+    """One language a row, each under its own name. No flags or other emoji: a
+    screen reader says "flag of Ukraine" before it says the name."""
+    user = update.effective_user
+    chosen, _ = _ui_langs.get(user.id, ("", ""))
+
+    def button(label, code, current):
+        if current:
+            label = t(update, "interface_current", lang=label)
+        return [InlineKeyboardButton(label, callback_data=f"uilang:{code}")]
+
+    rows = [button(t(update, "interface_auto_button"), "auto", not chosen)]
+    rows += [button(MESSAGES[code]["lang_name"], code, code == chosen) for code in MESSAGES]
+    return InlineKeyboardMarkup(rows)
+
+
+async def interface_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await update.effective_message.reply_text(
+        t(update, "interface_menu"), reply_markup=build_interface_keyboard(update)
+    )
+
+
+async def on_interface_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    await _answer_callback(query)
+    prefix, _, choice = (query.data or "").partition(":")
+    if prefix != "uilang" or (choice != "auto" and choice not in MESSAGES):
+        return
+    user = update.effective_user
+    chat = update.effective_chat
+    had = resolve_ui_lang(update)
+    wanted = "" if choice == "auto" else choice
+
+    async def say(text: str) -> None:
+        try:
+            # A button of a message too old to be sent along has no chat.
+            await context.bot.send_message(chat.id if chat else user.id, text)
+        except Exception as ex:
+            logger.warning(f"interface language: the person could not be told: {ex!r}")
+
+    # The store logs a failed write and goes on: confirm only what reads back.
+    user_store.set_ui_lang(user.id, wanted)
+    row = user_store.get_user(user.id) or {}
+    if not user_store.last_read_ok or str(row.get("ui_lang") or "") != wanted:
+        logger.warning("The choice of the interface language was not saved.")
+        await say(t_lang(had, "generic_error"))
+        return
+
+    _remember_ui_lang(user.id, wanted, _tg_code(user.language_code) or str(row.get("tg_lang") or ""))
+    lang = resolve_ui_lang(update)
+    # .format and not a keyword of t_lang: its first argument is called `lang` too.
+    text = t_lang(lang, "interface_set" if wanted else "interface_auto_set").format(
+        lang=MESSAGES[lang]["lang_name"])
+    try:
+        await query.edit_message_text(text)
+    except Exception as ex:
+        # A repeated tap: the message says this already, and a second one
+        # would be read aloud to the person once more.
+        if not (isinstance(ex, BadRequest) and "not modified" in str(ex).lower()):
+            logger.warning(f"interface language: the menu was not edited: {ex!r}")
+            await say(text)
+
+    if chat is not None and chat.type == "private":
+        # A menu still being healed would otherwise land on top of the new one.
+        running = _menu_tasks.get(user.id)
+        if running and not running.done():
+            await asyncio.wait({running})
+        commands, sig = _chat_menu(user.id, lang, wanted)
+        await _set_chat_menu(context.bot, chat.id, user.id, commands, sig)
+    log_growth_event(user.id, event_type="ui_lang_set", source=choice)
+
+
+def _public_commands(lang: str) -> list:
+    # /donate is not in the menu while there is no way to pay; the command itself
+    # still answers. A person at the daily limit gets a button under that message.
+    return [BotCommand(name, t_lang(lang, f"cmd_{name}"))
+            for name in ("start", "help", "limits", "language", "interface", "feedback")]
+
+
+def _menu_commands(lang: str, admin: bool) -> list:
+    if not admin:
+        return _public_commands(lang)
+    # Admins also see the owner-only commands in their personal menu (scoped by
+    # chat), so they're discoverable without exposing them to regular users.
+    return _public_commands(lang) + [
+        BotCommand("unlimited", "Admin: grant/list unlimited access"),
+        BotCommand("feedback_recent", "Admin: last 10 feedback"),
+        BotCommand("feedback_stats", "Admin: feedback stats"),
+        BotCommand("feedback_digest", "Admin: AI improvement digest"),
+    ]
+
+
+def _menu_signature(commands: list) -> str:
+    listed = "\n".join(f"{c.command}\t{c.description}" for c in commands)
+    return hashlib.sha1(listed.encode("utf-8")).hexdigest()[:12]
+
+
+def _chat_menu(user_id, lang: str, chosen: str):
+    """(commands, signature) of the menu that belongs to this private chat
+    alone, or (None, "") when the default menu of their language is the one."""
+    admin = str(user_id) in ADMIN_USER_IDS
+    if not chosen and not admin:
+        return None, ""
+    commands = _menu_commands(lang, admin)
+    return commands, _menu_signature(commands)
+
+
+async def _set_chat_menu(bot, chat_id: int, user_id, commands, sig: str) -> None:
+    """Never raises. The signature is stored only after Telegram took the menu,
+    so that a refused one is tried again with the person's next update."""
+    try:
+        scope = BotCommandScopeChat(chat_id=chat_id)
+        if commands is None:
+            await bot.delete_my_commands(scope=scope)
+        else:
+            await bot.set_my_commands(commands, scope=scope)
+        user_store.set_menu_sig(user_id, sig)
+    except Exception as ex:
+        logger.warning(f"The command menu of a chat was not set: {ex!r}")
+
+
+_menu_tasks = {}        # user id -> the task that is setting their chat menu
+
+
+def _heal_chat_menu(update: Update, context: ContextTypes.DEFAULT_TYPE,
+                    lang: str, chosen: str, stored_sig: str) -> None:
+    """Set the chat's menu again when it is not the one this code would set. A
+    release that changes the command list must not leave everyone who chose a
+    language with last release's menu; a menu that Telegram refused, or did not
+    delete on "automatic", is retried the same way. In the background: the
+    person's page does not wait for a menu."""
+    chat = update.effective_chat
+    user_id = update.effective_user.id
+    if chat is None or chat.type != "private" or not (chosen or stored_sig):
+        return
+    # A menu can be set again on every update: when the menu_sig write keeps
+    # failing (the store cannot write at all then), or for an admin who switches
+    # between clients in two languages. Accepted: the call is in the background.
+    commands, sig = _chat_menu(user_id, lang, chosen)
+    running = _menu_tasks.get(user_id)
+    if sig == stored_sig or (running and not running.done()):
+        return
+    task = asyncio.get_running_loop().create_task(
+        _set_chat_menu(context.bot, chat.id, user_id, commands, sig))
+    _menu_tasks[user_id] = task
+
+    def forget(done):
+        if _menu_tasks.get(user_id) is done:
+            del _menu_tasks[user_id]
+
+    task.add_done_callback(forget)
+
+
 async def on_onboarding_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
     await _answer_callback(query)
@@ -3198,13 +3649,16 @@ async def on_onboarding_callback(update: Update, context: ContextTypes.DEFAULT_T
         return
 
     if action == "listen":
+        # The voice is the language of the text that is read: English words in
+        # a Polish voice are noise to the person who asked to hear them.
         locale2 = resolve_ui_lang(update)
-        if locale2 not in VOICE_MAP:
-            locale2 = "en"
+        mission = MESSAGES[locale2].get("mission_short_audio")
+        if not mission or locale2 not in VOICE_MAP:
+            locale2, mission = "en", MESSAGES["en"]["mission_short_audio"]
         ogg_path = f"{tempfile.mktemp()}.ogg"
         try:
             result = await asyncio.to_thread(
-                synthesize_to_file, t(update, "mission_short_audio"), locale2, ogg_path)
+                synthesize_to_file, mission, locale2, ogg_path)
             with open(ogg_path, "rb") as voice_file:
                 await context.bot.send_voice(chat_id=update.effective_chat.id, voice=voice_file,
                                              duration=_audio_seconds(result))
@@ -3383,6 +3837,7 @@ async def on_support_admin_callback(update: Update, context: ContextTypes.DEFAUL
         await context.bot.send_message(update.effective_chat.id,
                                        "The storage did not answer. Tap again in a minute.")
         return
+    ui_lang = _stored_ui_lang(row, ui_lang)     # the button holds the language of the day it was made
     waiting = _stored_request(row)
     if not waiting or waiting["pack"] != pack_key or (asked_at and waiting["at"] != asked_at):
         # This request does not wait: it approved itself, or it was answered
@@ -3703,42 +4158,51 @@ async def _set_bot_descriptions(bot) -> None:
         logger.warning(f"set_my_description failed: {ex!r}")
 
 
+async def _set_localized_menus(bot) -> None:
+    """The default command menu of each interface language. A chat with a menu
+    of its own (a chosen language, an admin) is not affected by these."""
+    for lang in MESSAGES:
+        try:
+            await bot.set_my_commands(_public_commands(lang), language_code=lang)
+        except Exception as ex:
+            logger.warning(f"set_my_commands ({lang}) failed: {ex!r}")
+
+
+_startup_tasks = set()
+
+
 async def _post_init(application) -> None:
     """Register the slash-command menu so /language is discoverable, and set the
-    bot descriptions in the background (they aren't needed to serve requests, so
-    we don't block cold-start readiness on them)."""
-    from telegram import BotCommand, BotCommandScopeChat
+    per-language menus and the bot descriptions in the background (they aren't
+    needed to serve requests, so we don't block cold-start readiness on them)."""
     # Which bot answers in which environment: dev and prod are different bots,
     # and the username is the only way to tell them apart from a Telegram client.
     logger.info(f"Bot @{application.bot.username} is up (env={BOT_ENV})")
-    # /donate is not in the menu while there is no way to pay; the command itself
-    # still answers. A person at the daily limit gets a button under that message.
-    public_cmds = [
-        BotCommand("start", "Start / how it works"),
-        BotCommand("help", "How to use the bot"),
-        BotCommand("limits", "Show today's free and bonus limits"),
-        BotCommand("language", "Set audio language (or auto-detect)"),
-        BotCommand("feedback", "Send feedback / report an issue"),
-    ]
     try:
-        await application.bot.set_my_commands(public_cmds)
+        await application.bot.set_my_commands(_public_commands(DEFAULT_UI_LANG))
     except Exception as ex:
         logger.warning(f"set_my_commands failed: {ex!r}")
-    # Admins also see the owner-only commands in their personal menu (scoped by chat),
-    # so they're discoverable without exposing them to regular users.
-    admin_cmds = public_cmds + [
-        BotCommand("unlimited", "Admin: grant/list unlimited access"),
-        BotCommand("feedback_recent", "Admin: last 10 feedback"),
-        BotCommand("feedback_stats", "Admin: feedback stats"),
-        BotCommand("feedback_digest", "Admin: AI improvement digest"),
-    ]
     for uid in ADMIN_USER_IDS:
         try:
-            await application.bot.set_my_commands(
-                admin_cmds, scope=BotCommandScopeChat(chat_id=int(uid)))
+            user_id = int(uid)
+            row = user_store.get_user_quick(user_id) or {}
+            if not user_store.last_read_ok:
+                # Telegram keeps the menu of the last start. An English one set
+                # over a chosen language would stay: the stored signature says
+                # that the right menu is there.
+                continue
+            commands = _menu_commands(_stored_ui_lang(row, DEFAULT_UI_LANG), admin=True)
+            await _set_chat_menu(application.bot, user_id, user_id, commands, _menu_signature(commands))
         except Exception as ex:
             logger.warning(f"set_my_commands (admin {uid}) failed: {ex!r}")
-    asyncio.create_task(_set_bot_descriptions(application.bot))
+
+    async def later():
+        await _set_localized_menus(application.bot)
+        await _set_bot_descriptions(application.bot)
+
+    task = asyncio.create_task(later())
+    _startup_tasks.add(task)
+    task.add_done_callback(_startup_tasks.discard)
 
 
 def main() -> None:
@@ -3751,14 +4215,16 @@ def main() -> None:
         .post_init(_post_init)
         .build()
     )
-    # Runs before everything (group=-1): drop duplicate webhook re-deliveries.
-    app.add_handler(TypeHandler(Update, _dedupe_update), group=-1)
+    # Runs before everything (group=-1): drop duplicate webhook re-deliveries,
+    # then note the person's interface language.
+    app.add_handler(TypeHandler(Update, _before_update), group=-1)
     app.add_error_handler(_on_error)
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("help", help_command))
     app.add_handler(CommandHandler("limits", limits_command))
     app.add_handler(CommandHandler("donate", support_command))
     app.add_handler(CommandHandler("language", language_command))
+    app.add_handler(CommandHandler("interface", interface_command))
     app.add_handler(CommandHandler("feedback", feedback_command))
     app.add_handler(CommandHandler("unlimited", unlimited_command))
     app.add_handler(CommandHandler("feedback_recent", feedback_recent_command))
@@ -3776,6 +4242,7 @@ def main() -> None:
     app.add_handler(CallbackQueryHandler(on_unlimited_admin_callback, pattern=r"^unlim:"))
     app.add_handler(CallbackQueryHandler(on_setlang_callback, pattern=r"^setlang:"))
     app.add_handler(CallbackQueryHandler(on_language_callback, pattern=r"^lang:"))
+    app.add_handler(CallbackQueryHandler(on_interface_callback, pattern=r"^uilang:"))
 
     if WEBHOOK_URL:
         logger.info(f"Starting in webhook mode, port 8000")
